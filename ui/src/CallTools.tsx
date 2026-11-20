@@ -11,7 +11,8 @@ import { useEffect, useState } from "react";
 import { Button } from "@ferrum/kit/primitives";
 import { api, errorMessage, t as tr, isolate } from "@ferrum/client";
 import { confirmDialog, Dialog, toast } from "@ferrum/kit";
-import { MEET, recordingWords, segmentId, type MeetKind, type Recording } from "./lib/meet";
+import { MEET, mayRecord, recordingWords, segmentId, type MeetKind, type MeetPass, type Recording } from "./lib/meet";
+import { People } from "./People";
 
 interface Recognition {
   continuous: boolean;
@@ -60,7 +61,7 @@ function Transcript({ kind, id, onClose }: { kind: MeetKind; id: string; onClose
   );
 }
 
-export function CallTools({ kind, id, recordings }: { kind: MeetKind; id: string; recordings: boolean }) {
+export function CallTools({ kind, id, recordings, pass }: { kind: MeetKind; id: string; recordings: boolean; pass: MeetPass }) {
   const room = useRoomContext();
   const { localParticipant, microphoneTrack } = useLocalParticipant();
   const transcriptions = useTranscriptions();
@@ -69,6 +70,9 @@ export function CallTools({ kind, id, recordings }: { kind: MeetKind; id: string
   const [shown, setShown] = useState(false);
   const [mine, setMine] = useState(false);
   const [reading, setReading] = useState(false);
+  // What the host changes shows at once for them; others see it on their next join.
+  const [lobby, setLobby] = useState(!!pass.lobby && pass.lobby !== "Off");
+  const [recordingBy, setRecordingBy] = useState(pass.recording_by ?? "Everyone");
   const canHear = !!recognizer();
 
   useEffect(() => {
@@ -161,7 +165,18 @@ export function CallTools({ kind, id, recordings }: { kind: MeetKind; id: string
         <Button size="xs" variant="outline" onClick={() => setReading(true)}>
           <FileText className="size-3.5" aria-hidden /> {tr("Transcript")}
         </Button>
-        {recordings && (
+        <People
+          kind={kind}
+          id={id}
+          meeting={pass.meeting}
+          host={!!pass.host}
+          me={pass.identity}
+          lobby={lobby}
+          recordingBy={recordingBy}
+          onLobby={setLobby}
+          onRecordingBy={setRecordingBy}
+        />
+        {recordings && mayRecord(pass.host, recordingBy) && (
           <Button
             size="xs"
             variant="outline"

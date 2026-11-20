@@ -14,7 +14,6 @@ import {
   LiveKitRoom,
   ParticipantTile,
   PreJoin,
-  VideoConference,
   useConnectionState,
   useRoomContext,
   useSpeakingParticipants,
@@ -33,8 +32,9 @@ import { Label } from "@ferrum/kit/primitives";
 import { Skeleton } from "@ferrum/kit/primitives";
 import { ApiError, api, errorMessage, shell, t as tr, isolate } from "@ferrum/client";
 import { CHAT } from "./lib/chat";
-import { MEET, mediaProblem, meetLink, notSetUp, useMeetAvailable, useMeetRecordings, type MeetKind, type MeetPass } from "./lib/meet";
+import { MEET, guestState, mediaProblem, meetLink, notSetUp, useMeetAvailable, useMeetRecordings, type MeetKind, type MeetPass } from "./lib/meet";
 import { CallTools } from "./CallTools";
+import { Call, HandsProvider } from "./Call";
 import { useMe } from "@ferrum/records";
 import { Alert, FormSkeleton, StatePanel, toast } from "@ferrum/kit";
 import { Failure } from "./States";
@@ -274,8 +274,10 @@ function Stage({
         className="h-full"
       >
         <Connected onConnected={() => setProblem(null)} />
-        <VideoConference />
-        {meeting && <CallTools kind={meeting.kind} id={meeting.id} recordings={recordings} />}
+        <HandsProvider>
+          <Call />
+          {meeting && <CallTools kind={meeting.kind} id={meeting.id} recordings={recordings} pass={pass} />}
+        </HandsProvider>
         {channel && <Announce channel={channel} />}
         {tools && <PopOut slot={tools} />}
       </LiveKitRoom>
@@ -485,8 +487,15 @@ interface GuestPass extends MeetPass {
   name: string;
 }
 
+/** What the guest route answers: the pass, or (a host's waiting room is on) the wait with the knock to ask again by. */
+type GuestAnswer = Partial<GuestPass> & { waiting?: boolean; knock?: string };
+
+/** How often a waiting guest asks again. */
+const KNOCK_MS = 3_000;
+
 /** /meet/guest/{workspace}/{link}: someone outside the workspace joins by their link, without
- *  signing in. An event's link names its guest; a room's asks for a name. */
+ *  signing in. An event's link names its guest; a room's asks for a name. When the host's waiting room is on
+ *  they wait for a host to let them in: the knock stays in memory only, so a reload knocks again. */
 export function GuestMeetPage() {
   const { tenant = "", link = "" } = useParams();
   const [pass, setPass] = useState<GuestPass | null>(null);
@@ -495,15 +504,42 @@ export function GuestMeetPage() {
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [tools, setTools] = useState<HTMLElement | null>(null);
+  const [phase, setPhase] = useState<"joining" | "waiting" | "refused" | "expired">("joining");
+  const [tick, setTick] = useState(0);
+  const [title, setTitle] = useState<string | null>(null);
+  const knock = useRef<string | null>(null);
+  const typedName = useRef<string | undefined>(undefined);
   const asked = useRef(false);
-  const ask = async (typed?: string) => {
+  const ask = async (typed?: string, again = false) => {
     setBusy(true);
+    typedName.current = typed ?? typedName.current;
+    if (again) knock.current = null;
     try {
-      setPass(await api.post<GuestPass>(`/api/site/${encodeURIComponent(tenant)}/comms/meet/guest`, { token: link, name: typed }));
+      const res = await api.post<GuestAnswer>(`/api/site/${encodeURIComponent(tenant)}/comms/meet/guest`, {
+        token: link,
+        name: typedName.current,
+        knock: knock.current ?? undefined,
+      });
+      const state = guestState(res, !!knock.current);
+      if (state === "waiting") {
+        if (res.knock) knock.current = res.knock;
+        setTitle(res.title ?? null);
+        setPass(null);
+        setPhase("waiting");
+        setTick((n) => n + 1);
+      } else {
+        knock.current = null;
+        setPass(res as GuestPass);
+        setPhase("joining");
+      }
       setError(null);
     } catch (e) {
+      const state = guestState({ status: e instanceof ApiError ? e.status : undefined }, !!knock.current);
       if (e instanceof ApiError && e.fields.some((f) => f.field === "name")) setAskName(true);
-      else setError(e);
+      else if (state === "refused" || state === "expired") {
+        knock.current = null;
+        setPhase(state);
+      } else setError(e);
     } finally {
       setBusy(false);
     }
@@ -514,12 +550,19 @@ export function GuestMeetPage() {
     void ask();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // Waiting: ask again every few seconds with the knock.
+  useEffect(() => {
+    if (phase !== "waiting") return;
+    const timer = setTimeout(() => void ask(), KNOCK_MS);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, tick]);
 
   return (
     <div data-lk-theme="default" className="ferrum-meet grid h-dvh grid-rows-[auto_minmax(0,1fr)]">
       <header className="flex items-center gap-2 px-4 py-3">
         <Video className="size-4 opacity-70" aria-hidden="true" />
-        <h1 className="min-w-0 flex-1 truncate font-semibold">{pass?.title ?? tr("Meeting")}</h1>
+        <h1 className="min-w-0 flex-1 truncate font-semibold">{pass?.title ?? title ?? tr("Meeting")}</h1>
         {pass && <span className="text-sm opacity-70">{tr("You are joining as {name} (guest)", { name: pass.name })}</span>}
         <span ref={setTools} className="contents" />
       </header>
@@ -539,7 +582,19 @@ export function GuestMeetPage() {
             )}
           </div>
         ) : pass ? (
-          <Stage pass={pass} name={pass.name} onRejoin={() => ask(askName ? name.trim() : undefined)} tools={tools} />
+          <Stage pass={pass} name={pass.name} onRejoin={() => ask(askName ? name.trim() : undefined, true)} tools={tools} />
+        ) : phase === "waiting" ? (
+          <div className="grid h-full place-content-center gap-2 p-6 text-center" role="status">
+            <p className="text-lg">{tr("Waiting for a host to let you in")}</p>
+            <p className="opacity-70">{tr("You can stay on this page. It opens the meeting as soon as a host lets you in.")}</p>
+          </div>
+        ) : phase === "refused" || phase === "expired" ? (
+          <div className="grid h-full place-content-center justify-items-center gap-3 p-6 text-center">
+            <p className="text-lg">{phase === "refused" ? tr("The host did not let you in.") : tr("Nobody let you in.")}</p>
+            <Button disabled={busy} onClick={() => void ask(undefined, true)}>
+              {tr("Knock again")}
+            </Button>
+          </div>
         ) : askName ? (
           <form
             className="mx-auto grid max-w-sm gap-3 p-6"

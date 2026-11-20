@@ -16,6 +16,42 @@ export interface MeetPass {
   title: string;
   /** A room's guest link (this app's path), while it has one. */
   guest_path?: string | null;
+  /** This person's own identity in the call (what a host's Mute and Remove name). */
+  identity?: string;
+  /** The meeting record the host's controls act on (`Meeting`). */
+  meeting?: string;
+  /** Whether this person is a host of the meeting. */
+  host?: boolean;
+  /** Who may record: Everyone, or Hosts only. */
+  recording_by?: string;
+  /** The waiting room: Guests wait until a host lets them in (empty or Off: no one waits). */
+  lobby?: string;
+}
+
+/** What a host may do to one person in the call: never to oneself (they leave instead), nothing as a guest of the room. */
+export function controlsFor(host: boolean, me: string | undefined, participant: string): { mute: boolean; remove: boolean } {
+  const others = host && !!participant && participant !== me;
+  return { mute: others, remove: others };
+}
+
+/** Whether this person may start and stop a recording: everyone, or only hosts when the meeting says so. */
+export const mayRecord = (host: boolean | undefined, by: string | undefined) => by !== "Hosts" || !!host;
+
+/** A guest's answer, by what came back: a pass, the knock's "wait", or why not. `knocked`: they hold a knock. */
+export type GuestState = "pass" | "waiting" | "refused" | "expired" | "failed";
+export function guestState(answer: { status?: number; waiting?: boolean; token?: string }, knocked: boolean): GuestState {
+  if (answer.waiting === true) return "waiting";
+  if (typeof answer.token === "string") return "pass";
+  if (answer.status === 403) return "refused";
+  if (answer.status === 404 && knocked) return "expired";
+  return "failed";
+}
+
+/** A person waiting to be let in (`GET …/knocks`). */
+export interface Knock {
+  id: string;
+  name: string;
+  waiting_since: string;
 }
 
 /** Whether the operator set up meetings (a LiveKit server). */
@@ -122,4 +158,95 @@ export function recordingWords(r: Pick<Recording, "status" | "ended_at" | "locat
     default:
       return r.ended_at ? "Ended" : r.status;
   }
+}
+
+// ───────────── raise hand, reactions and layout (LiveKit's data channel; no server) ─────────────
+
+export const HAND_TOPIC = "ferrum.hand";
+export const REACTION_TOPIC = "ferrum.reaction";
+/** The most a message on these topics may weigh; anything larger is ignored. */
+export const MAX_MESSAGE = 256;
+/** How long a raised hand stays without being sent again (it is sent every 20 seconds while up). */
+export const HAND_STALE_MS = 60_000;
+export const HAND_REPEAT_MS = 20_000;
+/** The reactions on offer: nothing else is ever shown. */
+export const PALETTE = ["👍", "👏", "❤️", "😂", "😮", "🎉"] as const;
+
+/** A raised hand: when it went up (the sender's word) and when it was last heard (ours). */
+export interface Hand {
+  at: number;
+  seen: number;
+}
+export type Hands = ReadonlyMap<string, Hand>;
+
+const decode = (bytes: Uint8Array): unknown => {
+  if (bytes.byteLength > MAX_MESSAGE) return null;
+  try {
+    return JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return null;
+  }
+};
+
+/** The hands still fresh at `now`. */
+export const pruneHands = (state: Hands, now: number): Hands => new Map([...state].filter(([, h]) => now - h.seen < HAND_STALE_MS));
+
+/** The hands after one message from `from` (LiveKit's identity of the sender, never the message's own say) at `now`;
+ *  `null` means the sender left. Anything else than `{up: boolean, at: number}` is ignored; entries not heard for a minute go. */
+export function hands(state: Hands, message: Uint8Array | null, from: string, now: number): Hands {
+  const next = new Map(pruneHands(state, now));
+  if (message === null) {
+    next.delete(from);
+    return next;
+  }
+  const m = decode(message);
+  if (typeof m !== "object" || m === null) return next;
+  const { up, at } = m as { up?: unknown; at?: unknown };
+  if (up === false) next.delete(from);
+  else if (up === true && typeof at === "number" && Number.isFinite(at)) next.set(from, { at: Math.min(at, now), seen: now });
+  return next;
+}
+
+/** Who has a hand up, the first to raise it first. */
+export const raisedOrder = (state: Hands): string[] => [...state].sort((a, b) => a[1].at - b[1].at || (a[0] < b[0] ? -1 : 1)).map(([who]) => who);
+
+/** What a hand message says, to send. */
+export const handMessage = (up: boolean, at: number) => new TextEncoder().encode(JSON.stringify(up ? { up, at } : { up }));
+
+/** The emoji a reaction message carries, when it is one of the palette's and small enough; else none. */
+export function acceptReaction(bytes: Uint8Array): string | null {
+  const m = decode(bytes);
+  const emoji = typeof m === "object" && m !== null ? (m as { emoji?: unknown }).emoji : undefined;
+  return typeof emoji === "string" && (PALETTE as readonly string[]).includes(emoji) ? emoji : null;
+}
+
+export const reactionMessage = (emoji: string) => new TextEncoder().encode(JSON.stringify({ emoji }));
+
+export type Layout = "auto" | "grid" | "speaker";
+export const LAYOUTS: Layout[] = ["auto", "grid", "speaker"];
+const LAYOUT_KEY = "ferrum.meet.layout";
+
+/** The layout this browser keeps (default Automatic); storage may be absent or refuse. */
+export function savedLayout(): Layout {
+  try {
+    const v = localStorage.getItem(LAYOUT_KEY);
+    return (LAYOUTS as string[]).includes(v ?? "") ? (v as Layout) : "auto";
+  } catch {
+    return "auto";
+  }
+}
+export function saveLayout(layout: Layout) {
+  try {
+    localStorage.setItem(LAYOUT_KEY, layout);
+  } catch {
+    /* kept for this visit only */
+  }
+}
+
+/** What the stage shows: the grid, or one tile in focus (the rest in the carousel). `screen` is a shared screen's tile,
+ *  `pinned` a tile someone pinned, `speaker` the one who spoke last (kept while nobody speaks). */
+export function stageFor(layout: Layout, tiles: { screen?: string | null; pinned?: string | null; speaker?: string | null }): { mode: "grid" | "focus"; focus: string | null } {
+  if (layout === "grid") return { mode: "grid", focus: null };
+  const focus = tiles.screen ?? tiles.pinned ?? (layout === "speaker" ? (tiles.speaker ?? null) : null);
+  return focus ? { mode: "focus", focus } : { mode: "grid", focus: null };
 }

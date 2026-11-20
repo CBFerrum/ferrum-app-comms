@@ -1,5 +1,25 @@
 import { describe, expect, it } from "vitest";
-import { mediaProblem, meetLink, meetPath, notSetUp, openCall, opensBeside, recordingWords, segmentId } from "./meet";
+import {
+  PALETTE,
+  acceptReaction,
+  controlsFor,
+  guestState,
+  handMessage,
+  hands,
+  mayRecord,
+  mediaProblem,
+  meetLink,
+  meetPath,
+  notSetUp,
+  openCall,
+  opensBeside,
+  raisedOrder,
+  reactionMessage,
+  recordingWords,
+  segmentId,
+  stageFor,
+  type Hands,
+} from "./meet";
 
 const ORIGIN = "https://erp.example.com";
 const ID = "74486aa5-c53f-4a79-9861-c44e700c1197";
@@ -63,5 +83,82 @@ describe("what a call keeps", () => {
     expect(recordingWords({ status: "EGRESS_ACTIVE", ended_at: null, location: null, error: null })).toBe("Recording");
     expect(recordingWords({ status: "EGRESS_COMPLETE", ended_at: "x", location: "s3://m/1.mp4", error: null })).toBe("Saved at s3://m/1.mp4");
     expect(recordingWords({ status: "EGRESS_FAILED", ended_at: "x", location: null, error: "no space" })).toBe("Failed: no space");
+  });
+});
+
+describe("a host's controls", () => {
+  it("offers Mute and Remove to a host for others, never for oneself or to anyone else", () => {
+    expect(controlsFor(true, "me.1", "you.1")).toEqual({ mute: true, remove: true });
+    expect(controlsFor(true, "me.1", "me.1")).toEqual({ mute: false, remove: false });
+    expect(controlsFor(false, "me.1", "you.1")).toEqual({ mute: false, remove: false });
+    expect(controlsFor(true, undefined, "")).toEqual({ mute: false, remove: false });
+  });
+
+  it("hides Record from a non-host only when the meeting says hosts record", () => {
+    expect([mayRecord(false, "Everyone"), mayRecord(false, undefined), mayRecord(false, "Hosts"), mayRecord(true, "Hosts")]).toEqual([true, true, false, true]);
+  });
+});
+
+describe("a guest's answers", () => {
+  it("maps a pass, a wait, a refusal and an expiry", () => {
+    expect(guestState({ token: "t" }, false)).toBe("pass");
+    expect(guestState({ waiting: true }, true)).toBe("waiting");
+    expect(guestState({ status: 403 }, true)).toBe("refused");
+    expect(guestState({ status: 404 }, true)).toBe("expired");
+    expect(guestState({ status: 404 }, false)).toBe("failed");
+    expect(guestState({ status: 500 }, true)).toBe("failed");
+  });
+});
+
+describe("raised hands", () => {
+  const empty: Hands = new Map();
+  const say = (state: Hands, up: boolean, at: number, from: string, now: number) => hands(state, handMessage(up, at), from, now);
+
+  it("lists them in the order they were raised, by LiveKit's sender", () => {
+    let s = say(empty, true, 2000, "bo", 2100);
+    s = say(s, true, 1000, "ana", 2200);
+    expect(raisedOrder(s)).toEqual(["ana", "bo"]);
+    s = say(s, false, 0, "ana", 2300);
+    expect(raisedOrder(s)).toEqual(["bo"]);
+  });
+
+  it("drops a hand when its person leaves, and one not heard for a minute", () => {
+    let s = say(empty, true, 1000, "ana", 1000);
+    s = say(s, true, 1500, "bo", 30_000);
+    expect(raisedOrder(hands(s, null, "ana", 30_001))).toEqual(["bo"]);
+    expect(raisedOrder(hands(s, handMessage(true, 1500), "bo", 61_001))).toEqual(["bo"]);
+    expect(raisedOrder(hands(s, new TextEncoder().encode("{}"), "cy", 61_001))).toEqual(["bo"]);
+    expect(raisedOrder(hands(s, new TextEncoder().encode("{}"), "cy", 91_000))).toEqual([]);
+  });
+
+  it("ignores garbage, oversized messages and a time from the future", () => {
+    const bad = ["not json", "[1]", "null", '{"up":"yes","at":1}', '{"up":true}', '{"up":true,"at":"1"}', `{"up":true,"at":1,"pad":"${"x".repeat(300)}"}`];
+    for (const b of bad) expect(hands(empty, new TextEncoder().encode(b), "ana", 10).size, b).toBe(0);
+    expect(hands(empty, new Uint8Array([0xff, 0xfe]), "ana", 10).size).toBe(0);
+    expect(hands(empty, handMessage(true, 9_999_999), "ana", 10).get("ana")?.at).toBe(10);
+  });
+});
+
+describe("reactions", () => {
+  it("accepts a palette emoji and nothing else", () => {
+    for (const e of PALETTE) expect(acceptReaction(reactionMessage(e))).toBe(e);
+    for (const b of ['{"emoji":"💩"}', '{"emoji":"<b>"}', '{"emoji":1}', "{}", "nope", `{"emoji":"👍","pad":"${"x".repeat(300)}"}`]) expect(acceptReaction(new TextEncoder().encode(b)), b).toBeNull();
+  });
+});
+
+describe("the stage", () => {
+  it("is the grid unless a layout or a tile says otherwise", () => {
+    expect(stageFor("grid", { screen: "s", pinned: "p", speaker: "v" })).toEqual({ mode: "grid", focus: null });
+    expect(stageFor("auto", {})).toEqual({ mode: "grid", focus: null });
+    expect(stageFor("auto", { pinned: "p", speaker: "v" })).toEqual({ mode: "focus", focus: "p" });
+    expect(stageFor("auto", { screen: "s", pinned: "p" })).toEqual({ mode: "focus", focus: "s" });
+    expect(stageFor("auto", { speaker: "v" })).toEqual({ mode: "grid", focus: null });
+  });
+
+  it("puts the speaker in focus when nothing is shared or pinned", () => {
+    expect(stageFor("speaker", { speaker: "v" })).toEqual({ mode: "focus", focus: "v" });
+    expect(stageFor("speaker", { pinned: "p", speaker: "v" })).toEqual({ mode: "focus", focus: "p" });
+    expect(stageFor("speaker", { screen: "s", pinned: "p", speaker: "v" })).toEqual({ mode: "focus", focus: "s" });
+    expect(stageFor("speaker", {})).toEqual({ mode: "grid", focus: null });
   });
 });
