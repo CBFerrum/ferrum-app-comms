@@ -69,6 +69,7 @@ export const routes: RouteObject[] = [
       { path: `${at("calendar")}/_intent/schedule`, lazy: page(intents, "ScheduleIntentPage") },
       { path: `${at("calendar")}/e/:event`, lazy: page(editor, "EventPage") },
       { path: `${at("calendar")}/rsvp/:tenant/:link`, lazy: page(rsvp, "RsvpPage") },
+      { path: `${at("calendar")}/t/:task`, lazy: page(calendar, "CalendarPage") },
       { path: at("calendar"), lazy: page(calendar, "CalendarPage") },
       { path: at("meet"), lazy: page(meet, "MeetHomePage") },
       { path: `${at("meet")}/guest/:tenant/:link`, lazy: page(meet, "GuestMeetPage") },

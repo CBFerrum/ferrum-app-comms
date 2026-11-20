@@ -114,3 +114,29 @@
   fields:
     - {name: person, type: email, required: true, unique: true, in_list: true}
     - {name: token, type: secret, read_only: true}
+
+- name: CalendarTask
+  label: Task
+  label_plural: Tasks
+  kind: master
+  module: communication
+  title_field: subject
+  owner_fields: [owner]
+  description: "A person's own to-do in Calendar: only its owner sees it. It may point at the record it is about."
+  fields:
+    - {name: subject, type: data, required: true, max_length: 200, in_list: true}
+    - {name: notes, type: text, max_length: 5000}
+    - {name: status, type: select, options: [Open, Done], default: Open, required: true, in_list: true, in_filter: true}
+    - {name: due_at, type: datetime, in_list: true, in_filter: true}
+    - {name: all_day, type: check, description: "Due on a day rather than at a time: due_at is that day's midnight (UTC)"}
+    - {name: remind_minutes_before, type: int, min: 0, max: 40320, description: "One reminder before it is due; empty: none"}
+    - {name: priority, type: select, options: [Normal, High, Low], default: Normal}
+    - {name: owner, type: email, read_only: true, in_list: true, in_filter: true}
+    - {name: completed_at, type: datetime, read_only: true, no_copy: true}
+    - {name: reminded_at, type: datetime, read_only: true, hidden: true, no_copy: true}
+    - {name: reference_entity, type: data}
+    - {name: reference_id, type: data}
+    - {name: ical_uid, type: data, read_only: true, no_copy: true, label: iCalendar UID}
+  unique: [[owner, ical_uid]]
+  indexes: [[owner, status, due_at]]
+  list: {columns: [subject, status, due_at, owner], sort: due_at asc}

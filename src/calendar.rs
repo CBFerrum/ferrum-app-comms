@@ -1372,6 +1372,7 @@ pub async fn handle(k: &Kernel, ctx: &Ctx, req: &SiteRequest, path: &[&str]) -> 
     let out = match (req.method.as_str(), path) {
         ("GET", ["events"]) => my_calendar(k, ctx, req).await?,
         ("GET", ["invitations"]) => invitations(k, ctx).await?,
+        ("GET", ["tasks"]) => return crate::tasks::list(k, ctx, req).await,
         ("POST", ["freebusy"]) => free_busy(k, ctx, util::body_json(req)?).await?,
         ("GET", ["events", e]) => event_detail(k, ctx, uuid(e)?).await?,
         ("POST", ["events", e, "rsvp"]) => rsvp(k, ctx, uuid(e)?, util::body_json(req)?).await?,

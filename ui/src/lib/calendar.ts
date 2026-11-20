@@ -694,3 +694,59 @@ export interface Room {
 
 /** Whether a guest's address is a room's or a resource's (never mailed). */
 export const isRoom = (email: string) => /@rooms\.ferrum\.invalid$/i.test(email);
+
+// ───────────── a person's own tasks (CalendarTask; Comms' /calendar/tasks) ─────────────
+
+export interface Task {
+  id: string;
+  version?: number;
+  subject: string;
+  notes?: string | null;
+  status: "Open" | "Done";
+  due_at?: string | null;
+  all_day?: boolean;
+  remind_minutes_before?: number | null;
+  priority?: "Normal" | "High" | "Low";
+  completed_at?: string | null;
+  created_at?: string;
+}
+
+const DAY_MS = 86_400_000;
+
+/** Whether an open task is past due: one due on a day (midnight UTC, `all_day`) is late once that day is over. */
+export function overdue(task: Pick<Task, "status" | "due_at" | "all_day">, now: Date): boolean {
+  if (task.status !== "Open" || !task.due_at) return false;
+  const due = new Date(task.due_at).getTime();
+  return Number.isFinite(due) && (task.all_day ? due + DAY_MS : due) <= now.getTime();
+}
+
+/** Open tasks by due time, those without one last (newest first); done ones by completion, newest first. */
+export function taskOrder(tasks: Task[]): Task[] {
+  const at = (v?: string | null) => (v ? new Date(v).getTime() : NaN);
+  const open = tasks
+    .filter((x) => x.status === "Open")
+    .sort((a, b) => {
+      const [x, y] = [at(a.due_at), at(b.due_at)];
+      if (Number.isNaN(x) && Number.isNaN(y)) return (at(b.created_at) || 0) - (at(a.created_at) || 0);
+      return Number.isNaN(x) ? 1 : Number.isNaN(y) ? -1 : x - y;
+    });
+  const done = tasks.filter((x) => x.status === "Done").sort((a, b) => (at(b.completed_at) || 0) - (at(a.completed_at) || 0));
+  return [...open, ...done];
+}
+
+/** The reminders a task offers: minutes before it is due (none: no reminder). */
+export const TASK_REMINDERS: { minutes: number | null; label: string }[] = [
+  { minutes: null, get label() { return tr("No reminder"); } },
+  { minutes: 0, get label() { return tr("At the time"); } },
+  { minutes: 10, get label() { return tr("10 minutes before"); } },
+  { minutes: 60, get label() { return tr("1 hour before"); } },
+  { minutes: 1440, get label() { return tr("1 day before"); } },
+];
+
+/** `due_at` from a day and an optional time typed in this browser's zone: with no time the task is due on the day (midnight UTC, all day). */
+export function dueFrom(day: string, time: string): { due_at: string | null; all_day: boolean } {
+  if (!day) return { due_at: null, all_day: false };
+  if (!time) return { due_at: `${day}T00:00:00.000Z`, all_day: true };
+  const at = new Date(`${day}T${time}`);
+  return Number.isNaN(at.getTime()) ? { due_at: null, all_day: false } : { due_at: at.toISOString(), all_day: false };
+}

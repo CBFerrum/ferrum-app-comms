@@ -33,6 +33,7 @@ mod rooms;
 pub mod routes;
 mod site;
 pub mod subscribe;
+mod tasks;
 mod template;
 mod util;
 mod webmail;
@@ -70,6 +71,7 @@ pub fn register(hooks: &mut HookRegistry) {
         .register("ChatWebhook", Arc::new(chat::WebhookHook))
         .register("Meeting", Arc::new(hosts::MeetingHook))
         .register("CalendarEvent", Arc::new(calendar::EventHook))
+        .register("CalendarTask", Arc::new(tasks::TaskHook))
         .register("CommsSettings", Arc::new(hosted::SettingsHook))
         .register("HostedMailbox", Arc::new(hosted::MailboxHook))
         .register("SharedMailbox", Arc::new(groups::SharedMailboxHook))
@@ -109,6 +111,7 @@ pub async fn maintenance_with(k: &Kernel, tenant: Uuid, mailboxes: &dyn MailboxC
         ("mail retries", mail::retry_due(k, tenant, RETRY_BUDGET).await),
         ("mail polling", inbound::poll_due(k, tenant, mailboxes, POLL_BUDGET).await),
         ("reminders", calendar::fire_reminders(k, tenant).await),
+        ("task reminders", tasks::fire_task_reminders(k, tenant).await),
         ("calendar subscriptions", subscribe::run(k, tenant, SUBSCRIBE_BUDGET).await),
         ("meeting attendance", meetings::upkeep(k, tenant).await),
         ("meeting removals", hosts::purge(k, tenant).await.map(|n| n as usize)),

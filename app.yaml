@@ -87,6 +87,7 @@ contributes:
     - {id: channel, entity: ChatChannel, path: "chat/{id}"}
     - {id: message, entity: ChatMessage, path: "chat/m/{id}"}
     - {id: event, entity: CalendarEvent, path: "calendar/e/{id}"}
+    - {id: task, entity: CalendarTask, path: "calendar/t/{id}"}
     # A new-mail notification opens the message (or the Inbox for several): not a record, a notice
     # the server keeps for that person (src/arrivals.rs).
     - {id: newmail, entity: MailMessage, path: "mail/n/{id}"}
@@ -103,7 +104,7 @@ contributes:
   shell.notification:
     - {id: invitation, label: Calendar invitations and changes to them, default: [inapp]}
     - {id: rsvp, label: Answers to your invitations, default: [inapp]}
-    - {id: reminder, label: Event reminders, default: [inapp]}
+    - {id: reminder, label: Event and task reminders, default: [inapp]}
     - {id: mention, label: Someone mentions you in Chat, default: [inapp]}
     - {id: direct, label: Direct messages in Chat, default: [inapp]}
     - {id: thread, label: Replies in Chat threads you take part in, default: [inapp]}

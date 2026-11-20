@@ -2,7 +2,7 @@
 //! due. The owner is set by the server and never by the caller; the reminder is announced once per due time (a
 //! conditional update and the notification commit together, so two replicas running upkeep at once announce it once).
 
-use crate::util::{self, b, s};
+use crate::util::{self, s};
 use async_trait::async_trait;
 use ferrum_kernel::{Ctx, Doc, DocHook, Error, Filter, HookCtx, Kernel, ListQuery, Result, SiteRequest, SiteResponse, notify};
 use serde_json::{Value, json};
@@ -61,7 +61,7 @@ impl DocHook for TaskHook {
 
     /// A new due time or reminder reminds again.
     async fn after_save(&self, hc: &mut HookCtx<'_>, doc: &Doc, old: Option<&Doc>) -> Result<()> {
-        let moved = old.is_some_and(|o| s(o, "due_at") != s(doc, "due_at") || o.get("remind_minutes_before") != doc.get("remind_minutes_before"));
+        let moved = old.is_some_and(|o| util::time(o, "due_at") != util::time(doc, "due_at") || o.get("remind_minutes_before") != doc.get("remind_minutes_before"));
         if moved {
             sqlx::query("update e_calendar_task set reminded_at = null where tenant_id = $1 and id = $2 and reminded_at is not null")
                 .bind(hc.ctx.tenant)
@@ -104,7 +104,7 @@ pub async fn list(k: &Kernel, ctx: &Ctx, req: &SiteRequest) -> Result<SiteRespon
 pub async fn fire_task_reminders(k: &Kernel, tenant: Uuid) -> Result<usize> {
     let mut tx = k.db.tenant_tx(tenant).await?;
     let due: Vec<(Uuid, String, String, Option<chrono::DateTime<chrono::Utc>>, bool)> = sqlx::query_as(
-        "select id, owner::text, subject, due_at, all_day from e_calendar_task where tenant_id = $1 and status = 'Open' and reminded_at is null \
+        "select id, owner::text, subject, due_at, coalesce(all_day, false) from e_calendar_task where tenant_id = $1 and status = 'Open' and reminded_at is null \
          and remind_minutes_before is not null and due_at - make_interval(mins => remind_minutes_before) <= now() \
          and due_at > now() - interval '5 minutes' limit 500",
     )
@@ -130,6 +130,5 @@ pub async fn fire_task_reminders(k: &Kernel, tenant: Uuid) -> Result<usize> {
         }
         tx.commit().await?;
     }
-    let _ = b;
     Ok(fired)
 }
