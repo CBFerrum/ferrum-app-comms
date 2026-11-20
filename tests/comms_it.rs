@@ -23,6 +23,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use uuid::Uuid;
 
+mod headers;
 mod holidays;
 mod meet_rooms;
 mod tasks;
@@ -1653,6 +1654,7 @@ BEGIN:VEVENT\r\nUID:ext-2@example.com\r\nSUMMARY:Holiday\r\nDTSTART;VALUE=DATE:2
     chat_groups(&t, &users).await;
     chat_status(&t, &admin, &users).await;
     interapp_mail(&t, &users).await;
+    headers::mail_headers(&t, &users, &smtp).await;
     chat_previews(&t, &users).await;
     chat_webhooks(&t, &users).await;
     hosted_mail(&t, &admin, &users, &imap).await;
