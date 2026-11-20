@@ -10,7 +10,8 @@ import { Badge, Button, Switch } from "@ferrum/kit/primitives";
 import { api, docPath, errorMessage, newKey, t as tr, isolate } from "@ferrum/client";
 import { confirmDialog, Dialog, toast } from "@ferrum/kit";
 import { useHands } from "./Call";
-import { MEET, controlsFor, type Knock, type MeetKind } from "./lib/meet";
+import { BreakoutHost } from "./Breakouts";
+import { MEET, controlsFor, type Knock, type MeetKind, type MeetPass } from "./lib/meet";
 
 interface Props {
   kind: MeetKind;
@@ -24,13 +25,15 @@ interface Props {
   recordingBy: string;
   onLobby: (on: boolean) => void;
   onRecordingBy: (by: string) => void;
+  /** The pass the call runs on (the host's Join moves it). */
+  pass: MeetPass;
 }
 
 /** How often the host's list of people waiting is asked for: quickly while the panel is open, slowly for the badge. */
 const OPEN_MS = 3_000;
 const CLOSED_MS = 10_000;
 
-export function People({ kind, id, meeting, host, me, lobby, recordingBy, onLobby, onRecordingBy }: Props) {
+export function People({ kind, id, meeting, host, me, lobby, recordingBy, onLobby, onRecordingBy, pass }: Props) {
   const room = useRoomContext();
   const people = useParticipants();
   const raised = useHands()?.order ?? [];
@@ -186,6 +189,7 @@ export function People({ kind, id, meeting, host, me, lobby, recordingBy, onLobb
                 })}
               </ul>
             </section>
+            {host && <BreakoutHost where={{ kind, id }} meeting={meeting} me={me} pass={pass} />}
             {host && (
               <section className="grid gap-2" aria-labelledby="people-host">
                 <h3 id="people-host" className="text-sm font-medium">

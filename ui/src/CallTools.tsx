@@ -175,6 +175,7 @@ export function CallTools({ kind, id, recordings, pass }: { kind: MeetKind; id: 
           recordingBy={recordingBy}
           onLobby={setLobby}
           onRecordingBy={setRecordingBy}
+          pass={pass}
         />
         {recordings && mayRecord(pass.host, recordingBy) && (
           <Button

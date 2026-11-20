@@ -35,6 +35,7 @@ import { CHAT } from "./lib/chat";
 import { MEET, guestState, mediaProblem, meetLink, notSetUp, useMeetAvailable, useMeetRecordings, type MeetKind, type MeetPass } from "./lib/meet";
 import { CallTools } from "./CallTools";
 import { Call, HandsProvider } from "./Call";
+import { BreakoutParticipant, MoveContext, type Where } from "./Breakouts";
 import { useMe } from "@ferrum/records";
 import { Alert, FormSkeleton, StatePanel, toast } from "@ferrum/kit";
 import { Failure } from "./States";
@@ -172,6 +173,7 @@ function Stage({
   channel,
   tools,
   meeting,
+  guestTenant,
 }: {
   pass: MeetPass;
   name: string;
@@ -181,7 +183,18 @@ function Stage({
   tools?: HTMLElement | null;
   /** A meeting of the workspace's (not a guest's): its captions' transcript and recordings. */
   meeting?: { kind: MeetKind; id: string };
+  /** A guest's workspace: their breakout rooms are asked for with their pass, not their session. */
+  guestTenant?: string;
 }) {
+  // The pass the call runs on: the main room's at first, then a breakout room's while in one (the call is mounted again for each).
+  const [live, setLive] = useState<{ pass: MeetPass; room: number | null }>({ pass, room: null });
+  const moving = useRef(false);
+  useEffect(() => setLive({ pass, room: null }), [pass]);
+  const move = (next: MeetPass, room: number | null) => {
+    moving.current = true;
+    setLive({ pass: next, room });
+  };
+  const where: Where | null = meeting ? { kind: meeting.kind, id: meeting.id } : guestTenant ? { guest: { tenant: guestTenant, pass: live.pass.token } } : null;
   const [choices, setChoices] = useState<LocalUserChoices | null>(null);
   const recordings = useMeetRecordings(!!meeting).data ?? false;
   const [left, setLeft] = useState<DisconnectReason | undefined | null>(null);
@@ -262,22 +275,35 @@ function Stage({
         </div>
       )}
       <LiveKitRoom
-        serverUrl={pass.url}
-        token={pass.token}
+        key={live.room ?? 0}
+        serverUrl={live.pass.url}
+        token={live.pass.token}
         connect
         options={options}
         video={choices.videoEnabled}
         audio={choices.audioEnabled}
-        onDisconnected={(reason) => setLeft(reason)}
+        onDisconnected={(reason) => {
+          // Moving between rooms, or a breakout room shut under us, is not leaving the meeting.
+          if (moving.current || (live.room !== null && reason === DisconnectReason.ROOM_DELETED)) return;
+          setLeft(reason);
+        }}
         onError={(e) => setProblem(plain(e.message))}
         onMediaDeviceFailure={() => toast(tr("Your camera or microphone could not be used. Check the browser's permission for this site."), "error")}
         className="h-full"
       >
-        <Connected onConnected={() => setProblem(null)} />
-        <HandsProvider>
-          <Call />
-          {meeting && <CallTools kind={meeting.kind} id={meeting.id} recordings={recordings} pass={pass} />}
-        </HandsProvider>
+        <Connected
+          onConnected={() => {
+            moving.current = false;
+            setProblem(null);
+          }}
+        />
+        <MoveContext.Provider value={move}>
+          <HandsProvider>
+            <Call />
+            {meeting && <CallTools kind={meeting.kind} id={meeting.id} recordings={recordings} pass={live.room === null ? live.pass : pass} />}
+            {where && <BreakoutParticipant where={where} pass={live.pass} room={live.room} />}
+          </HandsProvider>
+        </MoveContext.Provider>
         {channel && <Announce channel={channel} />}
         {tools && <PopOut slot={tools} />}
       </LiveKitRoom>
@@ -582,7 +608,7 @@ export function GuestMeetPage() {
             )}
           </div>
         ) : pass ? (
-          <Stage pass={pass} name={pass.name} onRejoin={() => ask(askName ? name.trim() : undefined, true)} tools={tools} />
+          <Stage pass={pass} name={pass.name} onRejoin={() => ask(askName ? name.trim() : undefined, true)} tools={tools} guestTenant={tenant} />
         ) : phase === "waiting" ? (
           <div className="grid h-full place-content-center gap-2 p-6 text-center" role="status">
             <p className="text-lg">{tr("Waiting for a host to let you in")}</p>

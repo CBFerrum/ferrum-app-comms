@@ -17,7 +17,12 @@ import {
   reactionMessage,
   recordingWords,
   segmentId,
+  RETURN_SECONDS,
+  breakoutStep,
+  seatAutomatically,
   stageFor,
+  whoOf,
+  type BreakoutState,
   type Hands,
 } from "./meet";
 
@@ -160,5 +165,51 @@ describe("the stage", () => {
     expect(stageFor("speaker", { pinned: "p", speaker: "v" })).toEqual({ mode: "focus", focus: "p" });
     expect(stageFor("speaker", { screen: "s", pinned: "p", speaker: "v" })).toEqual({ mode: "focus", focus: "s" });
     expect(stageFor("speaker", {})).toEqual({ mode: "grid", focus: null });
+  });
+});
+
+describe("breakout rooms", () => {
+  const main: BreakoutState = { step: "main" };
+  it("keys a seat as the server does", () => {
+    expect([whoOf("u.1"), whoOf("guest.abc.1"), whoOf("guest.abc"), whoOf("plain")]).toEqual(["u", "guest.abc", "guest.abc", "plain"]);
+  });
+
+  it("seats everyone but the host, rooms differing by at most one", () => {
+    const ids = ["a.1", "b.1", "c.1", "d.1", "e.1", "host.9", "a.2"];
+    const seats = seatAutomatically(ids, 2, "host.3", (x) => x);
+    expect(Object.keys(seats).sort()).toEqual(["a", "b", "c", "d", "e"]);
+    const sizes = [1, 2].map((r) => Object.values(seats).filter((n) => n === r).length);
+    expect(Math.abs(sizes[0] - sizes[1])).toBeLessThanOrEqual(1);
+    expect(seatAutomatically(["g.1"], 3, "h.1", (x) => x)).toEqual({ g: 1 });
+  });
+
+  it("walks main, invited, moving, in, returning and main again", () => {
+    let s = breakoutStep(main, { type: "fetched", open: true, seat: 2 });
+    expect(s).toEqual({ step: "invited", room: 2 });
+    s = breakoutStep(s, { type: "join", room: 2 });
+    expect(s).toEqual({ step: "moving", room: 2 });
+    s = breakoutStep(s, { type: "joined" });
+    expect(s).toEqual({ step: "in", room: 2 });
+    s = breakoutStep(s, { type: "fetched", open: false, seat: null });
+    expect(s).toEqual({ step: "returning", seconds: RETURN_SECONDS });
+    for (let i = 0; i < RETURN_SECONDS - 1; i++) s = breakoutStep(s, { type: "tick" });
+    expect(s).toEqual({ step: "returning", seconds: 1 });
+    expect(breakoutStep(s, { type: "tick" })).toEqual(main);
+  });
+
+  it("chooses when there is no seat, drops the invitation when the rooms close, and returns at once when asked or shut", () => {
+    expect(breakoutStep(main, { type: "fetched", open: true, seat: null })).toEqual({ step: "invited", room: "choose" });
+    expect(breakoutStep({ step: "invited", room: 1 }, { type: "fetched", open: false, seat: null })).toEqual(main);
+    expect(breakoutStep({ step: "in", room: 1 }, { type: "back" })).toEqual(main);
+    expect(breakoutStep({ step: "returning", seconds: 9 }, { type: "back" })).toEqual(main);
+    expect(breakoutStep({ step: "in", room: 3 }, { type: "shut" })).toEqual(main);
+  });
+
+  it("stays where it was when a pass is refused, and ignores what does not apply", () => {
+    expect(breakoutStep({ step: "moving", room: 2 }, { type: "refused" })).toEqual({ step: "invited", room: 2 });
+    expect(breakoutStep({ step: "in", room: 2 }, { type: "fetched", open: true, seat: 1 })).toEqual({ step: "in", room: 2 });
+    expect(breakoutStep(main, { type: "join", room: 1 })).toEqual(main);
+    expect(breakoutStep(main, { type: "tick" })).toEqual(main);
+    expect(breakoutStep(main, { type: "joined" })).toEqual(main);
   });
 });

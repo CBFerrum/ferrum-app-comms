@@ -250,3 +250,83 @@ export function stageFor(layout: Layout, tiles: { screen?: string | null; pinned
   const focus = tiles.screen ?? tiles.pinned ?? (layout === "speaker" ? (tiles.speaker ?? null) : null);
   return focus ? { mode: "focus", focus } : { mode: "grid", focus: null };
 }
+
+// ───────────── breakout rooms (Comms' Meeting operations open_breakouts, close_breakouts, broadcast) ─────────────
+
+export const BREAKOUTS_TOPIC = "ferrum.breakouts";
+/** After the rooms close, how long a person has before they are returned to the main room. */
+export const RETURN_SECONDS = 30;
+
+/** What Comms answers of the rooms (`GET …/breakouts`): hosts also get who sits where. */
+export interface Breakouts {
+  open: boolean;
+  rooms: { n: number; name: string }[];
+  seat: number | null;
+  self_select: boolean;
+  message: { text: string; at: string } | null;
+  host: boolean;
+  seats?: Record<string, number>;
+}
+
+/** Whom a seat belongs to, as the server keys it (Comms' `who`): a member's user id, a guest of a room or event whole. */
+export function whoOf(identity: string): string {
+  const i = identity.lastIndexOf(".");
+  if (i < 0) return identity;
+  return identity.startsWith("guest.") && identity.split(".").length === 2 ? identity : identity.slice(0, i);
+}
+
+/** Seats everyone but `me` (the host) round-robin over a shuffled list, one seat per person (`who`), so that rooms differ
+ *  in size by at most one. `shuffle` is injected so that tests are not random. */
+export function seatAutomatically(
+  identities: string[],
+  rooms: number,
+  me: string,
+  shuffle: <T>(items: T[]) => T[] = (items) => [...items].sort(() => Math.random() - 0.5),
+): Record<string, number> {
+  const mine = whoOf(me);
+  const people = [...new Set(shuffle(identities.map(whoOf).filter((w) => w !== mine)))];
+  const seats: Record<string, number> = {};
+  people.forEach((w, i) => (seats[w] = (i % Math.max(rooms, 1)) + 1));
+  return seats;
+}
+
+/** One person's place in the rooms. */
+export type BreakoutState =
+  | { step: "main" }
+  | { step: "invited"; room: number | "choose" }
+  | { step: "moving"; room: number }
+  | { step: "in"; room: number }
+  | { step: "returning"; seconds: number };
+
+export type BreakoutEvent =
+  /** The server's answer about the rooms (a poke, a connection, a timer asked for it). */
+  | { type: "fetched"; open: boolean; seat: number | null }
+  | { type: "join"; room: number }
+  | { type: "joined" }
+  /** A pass was refused: stay where we were, the screen shows the server's words. */
+  | { type: "refused" }
+  | { type: "back" }
+  | { type: "tick" }
+  /** The room was shut under us. */
+  | { type: "shut" };
+
+/** The arrows of the person's state: a failed fetch is no event at all, so the state is kept. */
+export function breakoutStep(s: BreakoutState, e: BreakoutEvent): BreakoutState {
+  switch (e.type) {
+    case "fetched":
+      if (s.step === "main" || s.step === "invited") return e.open ? { step: "invited", room: e.seat ?? "choose" } : { step: "main" };
+      if (s.step === "in" && !e.open) return { step: "returning", seconds: RETURN_SECONDS };
+      return s;
+    case "join":
+      return s.step === "invited" || s.step === "in" ? { step: "moving", room: e.room } : s;
+    case "joined":
+      return s.step === "moving" ? { step: "in", room: s.room } : s;
+    case "refused":
+      return s.step === "moving" ? { step: "invited", room: s.room } : s;
+    case "tick":
+      return s.step === "returning" ? (s.seconds <= 1 ? { step: "main" } : { step: "returning", seconds: s.seconds - 1 }) : s;
+    case "back":
+    case "shut":
+      return s.step === "in" || s.step === "returning" ? { step: "main" } : s;
+  }
+}
