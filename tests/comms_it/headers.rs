@@ -83,3 +83,40 @@ pub(super) async fn mail_headers(t: &T, users: &HashMap<String, Ctx>, smtp: &Smt
     // only those who may create a communication
     refused(make(k, dave, json!({"List-Id": "x"}), "no-role").await, "forbidden");
 }
+
+/// Importance and a read receipt (comms-12): the builder sets the headers, the receipt names the sender's own address.
+pub(super) async fn mail_importance(t: &T, users: &HashMap<String, Ctx>, smtp: &Smtp) {
+    let (k, alice) = (&t.k, &users["alice"]);
+    let create = |extra: Value, key: &'static str| async move {
+        let mut values = json!({"recipients": "pat@customer.test", "subject": format!("Priority {key}"), "content": "<p>Hello</p>"});
+        values.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        k.invoke(alice, Invocation::new("comms.communication.create", json!({"values": values})).key(key.to_string())).await
+    };
+    let arrived = |key: &str| {
+        let subject = format!("Subject: Priority {key}");
+        smtp.mails().iter().rev().find(|m| m.data.contains(&subject)).unwrap_or_else(|| panic!("{key} arrived")).data.clone()
+    };
+
+    // a_record_mail_marked_high_goes_out_with_importance_and_priority, an_agent_sets_both_through_the_create_capability
+    create(json!({"importance": "High", "request_receipt": true}), "pri-high").await.unwrap();
+    // a_low_one_and_one_asking_nothing
+    create(json!({"importance": "Low"}), "pri-low").await.unwrap();
+    create(json!({"importance": "Normal"}), "pri-normal").await.unwrap();
+    create(json!({}), "pri-none").await.unwrap();
+    create(json!({"request_receipt": true}), "pri-receipt").await.unwrap();
+    t.drain().await;
+    let high = arrived("pri-high");
+    assert_eq!((header(&high, "Importance").as_deref(), header(&high, "X-Priority").as_deref()), (Some("high"), Some("1")));
+    assert_eq!(header(&high, "Disposition-Notification-To").as_deref(), Some("<sales@acme.test>"), "the receipt names the sender's own address");
+    let low = arrived("pri-low");
+    assert_eq!((header(&low, "Importance").as_deref(), header(&low, "X-Priority").as_deref(), header(&low, "Disposition-Notification-To")), (Some("low"), Some("5"), None));
+    // mail_without_either_is_unchanged
+    for key in ["pri-normal", "pri-none"] {
+        let raw = arrived(key);
+        assert!(["Importance", "X-Priority", "Disposition-Notification-To"].iter().all(|h| header(&raw, h).is_none()), "{key}: neither header");
+    }
+    let receipt = arrived("pri-receipt");
+    assert_eq!((header(&receipt, "Importance"), header(&receipt, "Disposition-Notification-To").as_deref()), (None, Some("<sales@acme.test>")));
+    // a choice outside the list is refused
+    refused(create(json!({"importance": "Urgent"}), "pri-bad").await, "invalid");
+}
