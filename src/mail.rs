@@ -930,8 +930,20 @@ async fn send_doc(k: &Kernel, doc: &Doc, account: Option<&Account>, files: Vec<F
                 return Err(SendError::permanent(format!("the email account {} does not send mail", acc.name)));
             }
             let server = acc.smtp.as_ref().ok_or_else(|| SendError::permanent(format!("the email account {} has no SMTP host", acc.name)))?;
+            let from = from_mailbox(acc).map_err(SendError::permanent)?;
+            // Importance and a read receipt are the message's own choices, set here and not through `headers`: the
+            // allow-list of extra headers does not change. The receipt always goes to the sender's own address.
+            let mut headers = headers;
+            match s(doc, "importance") {
+                Some("High") => headers.extend([("Importance".to_string(), "high".to_string()), ("X-Priority".to_string(), "1".to_string())]),
+                Some("Low") => headers.extend([("Importance".to_string(), "low".to_string()), ("X-Priority".to_string(), "5".to_string())]),
+                _ => {}
+            }
+            if util::b(doc, "request_receipt") {
+                headers.push(("Disposition-Notification-To".to_string(), format!("<{}>", from.email)));
+            }
             let message = build(Outgoing {
-                from: from_mailbox(acc).map_err(SendError::permanent)?,
+                from,
                 to,
                 cc,
                 bcc,
@@ -1190,7 +1202,7 @@ pub async fn send(k: &Kernel, ctx: &Ctx, body: Map<String, Value>) -> Result<Val
     for (k, v) in [("recipients", "to"), ("cc", "cc"), ("bcc", "bcc")] {
         doc.insert(k.into(), json!(recipients_value(body.get(v).or(body.get(k)))));
     }
-    for f in ["text_content", "email_account", "reference_entity", "reference_id", "reply_to", "attachments", "communication_date"] {
+    for f in ["text_content", "email_account", "reference_entity", "reference_id", "reply_to", "attachments", "communication_date", "importance", "request_receipt"] {
         if let Some(v) = body.get(f) {
             doc.insert(f.into(), v.clone());
         }

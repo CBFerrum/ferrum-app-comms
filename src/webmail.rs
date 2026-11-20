@@ -24,6 +24,8 @@ const METHODS: &[&str] = &[
     "Mailbox/",
     "Thread/",
     "Email/",
+    // Read receipts: sending one (`MDN/send`) and nothing else of MDN's (`MDN/parse` stays refused).
+    "MDN/send",
     "SearchSnippet/",
     "Identity/",
     "EmailSubmission/",
@@ -231,6 +233,11 @@ async fn session(k: &Kernel, ctx: &Ctx) -> Result<Value> {
     Ok(s)
 }
 
+/// Whether the web app may call a JMAP method: a prefix of `METHODS` (ending in `/`), or exactly one of its names.
+fn allowed_method(method: &str) -> bool {
+    METHODS.iter().any(|m| if m.ends_with('/') { method.starts_with(m) } else { method == *m })
+}
+
 /// `POST /mail/jmap`: a JMAP request of mail methods. What was checked is what is sent: the
 /// request is passed on as parsed, never as received.
 async fn jmap(k: &Kernel, ctx: &Ctx, body: &[u8]) -> Result<SiteResponse> {
@@ -238,7 +245,7 @@ async fn jmap(k: &Kernel, ctx: &Ctx, body: &[u8]) -> Result<SiteResponse> {
     let calls = request["methodCalls"].as_array().ok_or_else(|| Error::invalid("send a JMAP request (methodCalls)"))?;
     for call in calls {
         let method = call[0].as_str().unwrap_or_default();
-        if !METHODS.iter().any(|m| if m.ends_with('/') { method.starts_with(m) } else { method == *m }) {
+        if !allowed_method(method) {
             return Err(Error::Forbidden(format!("{method} is not available here")));
         }
     }
@@ -540,6 +547,15 @@ mod tests {
         assert_eq!(one_click(&urls, &json!("List-Unsubscribe=Other")), None);
         assert_eq!(one_click(&json!(["http://list.example/u"]), &json!(ONE_CLICK)), None, "never plain http");
         assert_eq!(one_click(&Value::Null, &json!(ONE_CLICK)), None);
+    }
+
+    #[test]
+    fn a_read_receipt_can_be_sent_and_nothing_else_of_mdn() {
+        assert!(allowed_method("MDN/send"));
+        for refused in ["MDN/parse", "MDN/sendX", "MDN/", "MDN", "MDN/send/", "mdn/send", "Mdn/send"] {
+            assert!(!allowed_method(refused), "{refused}");
+        }
+        assert!(allowed_method("Email/set") && allowed_method("Mailbox/get") && !allowed_method("Blob/copy"));
     }
 
     #[test]
