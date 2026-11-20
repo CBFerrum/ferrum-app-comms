@@ -435,6 +435,16 @@ export interface Outgoing {
   files?: Upload[];
   inReplyTo?: string[];
   references?: string[];
+  /** High or low (normal sends neither header) and a read receipt asked for, to the sender's own address only. */
+  importance?: "high" | "low" | null;
+  receipt?: boolean;
+}
+
+/** The importance and receipt choices a draft was saved with, read back from its header properties. */
+export function choicesOf(e: { "header:Importance:asText"?: string | null; "header:X-Priority:asText"?: string | null; "header:Disposition-Notification-To:asAddresses"?: unknown[] | null }): { importance: "high" | "low" | null; receipt: boolean } {
+  const word = (e["header:Importance:asText"] ?? "").trim().toLowerCase();
+  const priority = (e["header:X-Priority:asText"] ?? "").trim()[0];
+  return { importance: word === "high" || priority === "1" || priority === "2" ? "high" : word === "low" || priority === "4" || priority === "5" ? "low" : null, receipt: !!e["header:Disposition-Notification-To:asAddresses"]?.length };
 }
 
 /** The message as the mail server takes it into a folder (Drafts while written, the same message when sent). */
@@ -452,6 +462,9 @@ export function emailCreate(m: Outgoing, mailbox: string, keywords: Record<strin
     ...structure({ text: m.text, html: m.html, inline: m.inline, files: m.files }),
     ...(m.inReplyTo?.length ? { inReplyTo: m.inReplyTo } : {}),
     ...(m.references?.length ? { references: m.references } : {}),
+    ...(m.importance ? { "header:Importance:asText": m.importance, "header:X-Priority:asText": m.importance === "high" ? "1" : "5" } : {}),
+    // Only ever the sender's own address: the composer offers no field for another.
+    ...(m.receipt ? { "header:Disposition-Notification-To:asAddresses": [{ email: m.from.email }] } : {}),
   };
 }
 

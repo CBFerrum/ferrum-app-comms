@@ -47,10 +47,13 @@ import {
   type EmailSummary,
   type Mailbox,
   type Message,
+  MARK_PROPERTIES,
+  importanceOf,
 } from "./lib/mail";
+import { ImportanceMark, ReceiptBanner } from "./MailReceipt";
 import { alwaysShowImagesFrom, isExternal, senderWarning, showsImagesFrom } from "./lib/safety";
 
-const SUMMARY = ["id", "threadId", "mailboxIds", "keywords", "from", "to", "subject", "receivedAt", "preview", "hasAttachment"];
+const SUMMARY = ["id", "threadId", "mailboxIds", "keywords", "from", "to", "subject", "receivedAt", "preview", "hasAttachment", ...MARK_PROPERTIES];
 
 /** A message to read, sanitised by the server (a conversation's cards share this). */
 function useMessage(account: string, id: string | undefined, images = false) {
@@ -404,6 +407,7 @@ function Card({ account, summary, open, fill, onToggle, me, domains, inSpam, onV
           {open && external && <ExternalMark />}
           {!open && <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">{isolate(summary.preview)}</span>}
           {open && <span className="flex-1" />}
+          {importanceOf(summary) && <ImportanceMark of={importanceOf(summary)!} />}
           {summary.hasAttachment && <Paperclip className="size-3.5 shrink-0 text-muted-foreground" aria-label={tr("Has attachments")} />}
           <time className="shrink-0 text-xs text-muted-foreground" dateTime={summary.receivedAt} title={fullDate(summary.receivedAt)}>
             {isolate(open ? formatDateTime(summary.receivedAt) : listDate(summary.receivedAt))}
@@ -437,6 +441,7 @@ function Card({ account, summary, open, fill, onToggle, me, domains, inSpam, onV
                   )}
                 </div>
                 {warning && <WarningBanner warning={warning} />}
+                {!mine && <ReceiptBanner account={account} summary={summary} me={me} boxes={boxes} />}
                 {inSpam && extras && <WhySpam extras={extras} />}
                 {extras?.invite && extras.invite.method !== "REPLY" && <InviteCard invite={extras.invite} cancelled={extras.invite.method === "CANCEL"} />}
                 {extras?.invite?.method === "COUNTER" && <CounterCard account={account} emailId={summary.id} />}

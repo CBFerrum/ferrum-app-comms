@@ -38,7 +38,14 @@ export interface Mailbox {
   unreadEmails: number;
 }
 
-export interface EmailSummary {
+/** What a message says of how much it matters and whether its sender asked to be told it was read (header properties the list and the reader ask for). */
+export interface Marks {
+  "header:Importance:asText"?: string | null;
+  "header:X-Priority:asText"?: string | null;
+  "header:Disposition-Notification-To:asAddresses"?: Address[] | null;
+}
+
+export interface EmailSummary extends Marks {
   id: string;
   threadId: string;
   mailboxIds: Record<string, boolean>;
@@ -128,10 +135,10 @@ export function limiter(max: number) {
 export const inTurn = limiter(3);
 
 /** Calls in one JMAP request; the answers by call id. A method error becomes an exception. */
-export const jmap = (calls: Call[]) => inTurn(() => jmapNow(calls));
+export const jmap = (calls: Call[], more: string[] = []) => inTurn(() => jmapNow(calls, more));
 
-async function jmapNow(calls: Call[]): Promise<Record<string, Record<string, unknown>>> {
-  const out = await api.post<{ methodResponses: [string, Record<string, unknown>, string][] }>(`${MAIL}/jmap`, { using: USING, methodCalls: calls });
+async function jmapNow(calls: Call[], more: string[] = []): Promise<Record<string, Record<string, unknown>>> {
+  const out = await api.post<{ methodResponses: [string, Record<string, unknown>, string][] }>(`${MAIL}/jmap`, { using: [...USING, ...more], methodCalls: calls });
   const answers: Record<string, Record<string, unknown>> = {};
   for (const [name, args, id] of out.methodResponses) {
     if (name === "error") throw new Error(tr("The mail server refused it: {value}", { value: String(args.description ?? args.type) }));
@@ -357,6 +364,59 @@ export const step = (index: number, count: number, by: 1 | -1) => (count ? Math.
 
 // ───────────────────────────── writing ─────────────────────────────
 
+// ───────────── importance and read receipts ─────────────
+
+export type Importance = "high" | "low";
+
+/** The header properties a list or a reader asks for, to mark a message and to offer a receipt. */
+export const MARK_PROPERTIES = ["header:Importance:asText", "header:X-Priority:asText", "header:Disposition-Notification-To:asAddresses"] as const;
+
+/** High when Importance says high or X-Priority starts with 1 or 2; low when it says low or 4 or 5; else none. */
+export function importanceOf(m: Pick<Marks, "header:Importance:asText" | "header:X-Priority:asText">): Importance | null {
+  const word = (m["header:Importance:asText"] ?? "").trim().toLowerCase();
+  const priority = (m["header:X-Priority:asText"] ?? "").trim()[0];
+  if (word === "high" || priority === "1" || priority === "2") return "high";
+  if (word === "low" || priority === "4" || priority === "5") return "low";
+  return null;
+}
+
+/** The mail server's JMAP capability for read receipts (RFC 9007). */
+export const MDN = "urn:ietf:params:jmap:mdn";
+
+/** Whether to ask this reader whether to send a read receipt: the header names an address; the message is not in Sent, Drafts or
+ *  Junk and not from the reader's own address; neither `$mdnsent` nor `mdn_declined` is set; the server does receipts. */
+export function receiptAsked(
+  m: Pick<Marks, "header:Disposition-Notification-To:asAddresses"> & { from?: Address[] | null; keywords?: Record<string, boolean> | null },
+  session: Pick<Session, "capabilities"> | undefined,
+  me: string | string[],
+  folderRole: string | undefined,
+): boolean {
+  const mine = (Array.isArray(me) ? me : [me]).map((a) => a.toLowerCase());
+  const asked = m["header:Disposition-Notification-To:asAddresses"] ?? [];
+  return (
+    asked.length > 0 &&
+    !["sent", "drafts", "junk"].includes(folderRole ?? "") &&
+    !(m.from ?? []).some((a) => mine.includes(a.email.toLowerCase())) &&
+    !m.keywords?.["$mdnsent"] &&
+    !m.keywords?.["mdn_declined"] &&
+    !!session?.capabilities?.[MDN]
+  );
+}
+
+/** The one request that sends a receipt and marks the message as answered, so it is sent at most once. */
+export const receiptRequest = (account: string, emailId: string, identityId: string): Call[] => [
+  [
+    "MDN/send",
+    {
+      accountId: account,
+      identityId,
+      send: { r1: { forEmailId: emailId, disposition: { actionMode: "manual-action", sendingMode: "mdn-sent-manually", type: "displayed" } } },
+      onSuccessUpdateEmail: { "#r1": { "keywords/$mdnsent": true } },
+    },
+    "0",
+  ],
+];
+
 /** What is written in a composer: the state it saves, keeps in the browser and is opened again from. */
 export interface Written {
   to: Address[];
@@ -374,6 +434,9 @@ export interface Written {
   identityId?: string | null;
   /** The identity's signature goes with it. */
   signature: boolean;
+  /** High or low importance (none: normal), and a read receipt asked of the recipient's mail program. */
+  importance?: Importance | null;
+  receipt?: boolean;
 }
 
 /** A message to write: new, an answer to one, or a forward of one. */

@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 import {
   answerSubject,
+  choicesOf,
   cleanHtml,
   emailCreate,
   envelope,
@@ -256,5 +257,29 @@ describe("an opened quote", () => {
     expect(r).toContain("<div>Hi<br></div>");
     const fwd = quoteForEditor(quoteHtmlForEditor("forward", { from: [{ email: "p@x.example" }], subject: "S" }, "Tue", "<p>body</p>"));
     expect(fwd).toMatch(/To: <\/div><p>body<\/p>/);
+  });
+});
+
+describe("importance and read receipts", () => {
+  const base = { from: { name: "Me", email: "me@x.test" }, to: [{ email: "a@x.test" }], cc: [], bcc: [], subject: "S", text: "t" };
+  it("a high importance message carries both headers, a low one both too", () => {
+    const high = emailCreate({ ...base, importance: "high" }, "D");
+    expect([high["header:Importance:asText"], high["header:X-Priority:asText"]]).toEqual(["high", "1"]);
+    const low = emailCreate({ ...base, importance: "low" }, "D");
+    expect([low["header:Importance:asText"], low["header:X-Priority:asText"]]).toEqual(["low", "5"]);
+  });
+  it("a receipt request names the sender only", () => {
+    const e = emailCreate({ ...base, receipt: true, to: [{ email: "someone-else@x.test" }] }, "D");
+    expect(e["header:Disposition-Notification-To:asAddresses"]).toEqual([{ email: "me@x.test" }]);
+  });
+  it("a normal message carries neither", () => {
+    const keys = Object.keys(emailCreate({ ...base, importance: null, receipt: false }, "D"));
+    expect(keys.filter((k) => k.startsWith("header:"))).toEqual([]);
+  });
+  it("a draft read back keeps both choices", () => {
+    const made = emailCreate({ ...base, importance: "high", receipt: true }, "D");
+    expect(choicesOf(made as never)).toEqual({ importance: "high", receipt: true });
+    expect(choicesOf({})).toEqual({ importance: null, receipt: false });
+    expect(choicesOf({ "header:X-Priority:asText": "5 (Lowest)" })).toEqual({ importance: "low", receipt: false });
   });
 });

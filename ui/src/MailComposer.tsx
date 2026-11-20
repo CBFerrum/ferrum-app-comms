@@ -16,6 +16,8 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   Input,
@@ -323,7 +325,7 @@ export function Composer({
   /** The message as it goes out; pictures not on the mail server yet are uploaded first. */
   const outgoing = async (x: Written): Promise<Outgoing> => {
     const who = latest.current.identity!;
-    const base = { from: { name: who.name, email: who.email }, to: x.to.filter(isAddress), cc: x.cc.filter(isAddress), bcc: x.bcc.filter(isAddress), subject: x.subject, files: x.files, ...latest.current.threading };
+    const base = { from: { name: who.name, email: who.email }, to: x.to.filter(isAddress), cc: x.cc.filter(isAddress), bcc: x.bcc.filter(isAddress), subject: x.subject, files: x.files, importance: x.importance ?? null, receipt: !!x.receipt, ...latest.current.threading };
     const sig = latest.current.signature;
     if (x.plain) {
       const text = [x.text.replace(/\s+$/, ""), sig ? `-- \n${htmlToText(sig)}` : "", x.quote ? htmlToText(x.quote) : ""].filter(Boolean).join("\n\n");
@@ -1028,6 +1030,17 @@ export function Composer({
           <DropdownMenuCheckboxItem checked={w.signature} disabled={!signatureOf(identity)} onCheckedChange={(c) => setW((x) => ({ ...x, signature: c === true }))}>
             {t("Signature")}
           </DropdownMenuCheckboxItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuLabel>{t("Importance")}</DropdownMenuLabel>
+          <DropdownMenuRadioGroup value={w.importance ?? "normal"} onValueChange={(v) => setW((x) => ({ ...x, importance: v === "normal" ? null : (v as "high" | "low") }))}>
+            <DropdownMenuRadioItem value="normal">{t("Normal")}</DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="high">{t("High")}</DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="low">{t("Low")}</DropdownMenuRadioItem>
+          </DropdownMenuRadioGroup>
+          <DropdownMenuCheckboxItem checked={!!w.receipt} onCheckedChange={(c) => setW((x) => ({ ...x, receipt: c === true }))}>
+            {t("Ask for a read receipt")}
+          </DropdownMenuCheckboxItem>
+          <DropdownMenuSeparator />
           {(phone || narrow) && (
             <DropdownMenuItem variant="destructive" onSelect={() => void discard()}>
               <Trash2 aria-hidden="true" /> {t("Discard the draft")}

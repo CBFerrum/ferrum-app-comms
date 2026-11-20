@@ -7,8 +7,8 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { Skeleton } from "@ferrum/kit/primitives";
 import { cn, preloadRichTextEditor } from "@ferrum/kit";
 import { t } from "@ferrum/client";
-import { cleanHtml, richOf, TEMPLATES, textToHtml, type RawEmail } from "./lib/compose";
-import { MAIL, jmap, refusal, type Address, type Draft, type Mailbox } from "./lib/mail";
+import { choicesOf, cleanHtml, richOf, TEMPLATES, textToHtml, type RawEmail } from "./lib/compose";
+import { MAIL, MARK_PROPERTIES, jmap, refusal, type Address, type Draft, type Mailbox, type Marks } from "./lib/mail";
 
 export interface Identity {
   id: string;
@@ -20,10 +20,10 @@ export interface Identity {
 
 export const blobUrl = (account: string) => (blobId: string, name: string, type: string) => `${MAIL}/blob/${account}/${blobId}?${new URLSearchParams({ name, type })}`;
 
-const RAW_PROPS = { properties: ["htmlBody", "attachments", "bodyValues", "subject", "to", "cc", "bcc", "inReplyTo", "references", "keywords"], bodyProperties: ["partId", "blobId", "type", "name", "size", "cid", "disposition"], fetchHTMLBodyValues: true, maxBodyValueBytes: 4_000_000 };
+const RAW_PROPS = { properties: ["htmlBody", "attachments", "bodyValues", "subject", "to", "cc", "bcc", "inReplyTo", "references", "keywords", ...MARK_PROPERTIES], bodyProperties: ["partId", "blobId", "type", "name", "size", "cid", "disposition"], fetchHTMLBodyValues: true, maxBodyValueBytes: 4_000_000 };
 
 /** A message's body and parts as JMAP gives them, for answering or going on with it. */
-export async function rawEmail(account: string, id: string): Promise<RawEmail & { subject?: string; to?: Address[]; cc?: Address[]; bcc?: Address[]; inReplyTo?: string[] | null; references?: string[] | null }> {
+export async function rawEmail(account: string, id: string): Promise<RawEmail & Marks & { subject?: string; to?: Address[]; cc?: Address[]; bcc?: Address[]; inReplyTo?: string[] | null; references?: string[] | null }> {
   const r = await jmap([["Email/get", { accountId: account, ids: [id], ...RAW_PROPS }, "0"]]);
   const e = (r["0"].list as RawEmail[] | undefined)?.[0];
   if (!e) throw new Error(t("That message is not here any more."));
@@ -49,6 +49,7 @@ export async function loadDraft(account: string, id: string): Promise<Draft> {
         quote: null,
         files: (e.attachments ?? []).filter((a) => !quoted.has(a.blobId)).map((a) => ({ blobId: a.blobId!, name: a.name ?? "attachment", type: a.type ?? "application/octet-stream", size: a.size ?? 0 })),
         signature: false,
+        ...choicesOf(e),
       },
       inReplyTo: e.inReplyTo,
       references: e.references,

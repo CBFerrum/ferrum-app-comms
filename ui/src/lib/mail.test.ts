@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  MDN,
+  importanceOf,
+  receiptAsked,
+  receiptRequest,
   SHORTCUTS,
   busyWith,
   conversationRows,
@@ -192,5 +196,42 @@ describe("drafts kept in the browser", () => {
     const st = store();
     st.setItem("ferrum.mail.draft.a1.bad", "{not json");
     expect(keptDrafts("a1", st)).toEqual([]);
+  });
+});
+
+describe("importance and read receipts", () => {
+  it("marks high and low by Importance or X-Priority, and nothing else", () => {
+    const of = (importance?: string, priority?: string) => importanceOf({ "header:Importance:asText": importance, "header:X-Priority:asText": priority });
+    expect([of("high"), of(" High "), of(undefined, "1"), of(undefined, "2 (High)")]).toEqual(["high", "high", "high", "high"]);
+    expect([of("low"), of(undefined, "4"), of(undefined, "5 (Lowest)")]).toEqual(["low", "low", "low"]);
+    expect([of("normal"), of(undefined, "3"), of(), of("", "")]).toEqual([null, null, null, null]);
+  });
+
+  const session = { capabilities: { [MDN]: {} } };
+  const asked = { "header:Disposition-Notification-To:asAddresses": [{ email: "boss@x.test" }], from: [{ email: "boss@x.test" }], keywords: {} as Record<string, boolean> };
+  it("asks for a receipt only when every condition holds", () => {
+    expect(receiptAsked(asked, session, "me@x.test", "inbox")).toBe(true);
+    expect(receiptAsked({ ...asked, "header:Disposition-Notification-To:asAddresses": [] }, session, "me@x.test", "inbox")).toBe(false);
+    for (const role of ["sent", "drafts", "junk"]) expect(receiptAsked(asked, session, "me@x.test", role)).toBe(false);
+    expect(receiptAsked(asked, session, ["me@x.test", "BOSS@x.test"], "inbox")).toBe(false);
+    expect(receiptAsked({ ...asked, keywords: { $mdnsent: true } }, session, "me@x.test", "inbox")).toBe(false);
+    expect(receiptAsked({ ...asked, keywords: { mdn_declined: true } }, session, "me@x.test", "inbox")).toBe(false);
+    expect(receiptAsked(asked, { capabilities: {} }, "me@x.test", "inbox")).toBe(false);
+    expect(receiptAsked(asked, undefined, "me@x.test", "inbox")).toBe(false);
+  });
+
+  it("sends a receipt with one MDN/send that also marks the message", () => {
+    expect(receiptRequest("a1", "e1", "i1")).toEqual([
+      [
+        "MDN/send",
+        {
+          accountId: "a1",
+          identityId: "i1",
+          send: { r1: { forEmailId: "e1", disposition: { actionMode: "manual-action", sendingMode: "mdn-sent-manually", type: "displayed" } } },
+          onSuccessUpdateEmail: { "#r1": { "keywords/$mdnsent": true } },
+        },
+        "0",
+      ],
+    ]);
   });
 });
