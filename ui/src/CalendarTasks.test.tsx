@@ -26,6 +26,7 @@ beforeEach(() => {
   asked.length = 0;
   installFakeShell({ bootstrap: fakeBootstrap({ person: { id: "p1", name: "Tess Ter", email: ME, kind: "member", admin: false, actor: null } }) });
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  Element.prototype.scrollTo ??= () => {};
   (globalThis as { matchMedia?: unknown }).matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
   vi.stubGlobal(
     "fetch",

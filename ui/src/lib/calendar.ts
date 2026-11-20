@@ -348,7 +348,7 @@ export interface Cal {
   owner_name?: string | null;
   level: "owner" | "edit" | "details" | "free_busy";
   /** Subscribed to from outside by its address (its host only), with how its last fetch went. */
-  subscription?: { label?: string | null; fetched_at?: string | null; result?: string | null; failures?: number; remind?: boolean } | null;
+  subscription?: { label?: string | null; fetched_at?: string | null; result?: string | null; failures?: number; remind?: boolean; holiday?: string | null } | null;
   /** Who it is shared with: a person by email, or a group (a role of the workspace). */
   shares: { person?: string; role?: string; level: "Free/busy" | "Details" | "Edit" }[];
 }
