@@ -120,3 +120,35 @@ pub(super) async fn mail_importance(t: &T, users: &HashMap<String, Ctx>, smtp: &
     // a choice outside the list is refused
     refused(create(json!({"importance": "Urgent"}), "pri-bad").await, "invalid");
 }
+
+/// Another app's call through `Kernel::call_tx` runs the create as the system (the gate, on the person's behalf): the same
+/// checks apply (comms-headers-fix). A system context through the gate is exactly what such a call reaches the create as.
+pub(super) async fn mail_headers_as_the_system(t: &T) {
+    let k = &t.k;
+    let sys = Ctx::system(t.tenant, k.registry.schema(t.tenant).await.unwrap());
+    let make = |headers: Value, key: &'static str| {
+        let sys = sys.clone();
+        async move {
+            let values = json!({"recipients": "pat@customer.test", "subject": format!("System {key}"), "content": "<p>x</p>", "headers": headers});
+            k.invoke(&sys, Invocation::new("comms.communication.create", json!({"values": values})).key(key.to_string())).await
+        }
+    };
+    for (i, bad) in [
+        json!({"List-Id": "offers.example.com\r\nBcc: spy@evil.test"}),
+        json!({"List-Id": "a\nb"}),
+        json!({"From": "ceo@acme.test"}),
+        json!({"Bcc": "spy@evil.test"}),
+        json!({"Message-ID": "<x@evil.test>"}),
+        json!({"X-Custom": "x"}),
+        json!({"List-Unsubscribe": "<http://shop.example.com/u>"}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let key: &'static str = Box::leak(format!("sys-{i}").into_boxed_str());
+        refused(make(bad, key).await, "invalid");
+    }
+    let ok = make(json!({"list-unsubscribe": "<https://shop.example.com/u/1>", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"}), "sys-ok").await.expect("the platform's own pair passes the same checks");
+    let stored = k.get(&sys, "Communication", uid(&ok.result), true).await.unwrap();
+    assert_eq!(stored["headers"]["List-Unsubscribe"], json!("<https://shop.example.com/u/1>"));
+}

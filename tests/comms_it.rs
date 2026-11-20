@@ -856,12 +856,20 @@ async fn scenario() {
     ] {
         refused(k.insert(&sys, "Communication", bulk(bad.clone())).await, "invalid");
     }
+    // Changed by the lead's instruction (comms-headers-fix): "the checks run for EVERY caller of the create, the system
+    // included". The system gets the same allow-list as a person: X- names and Feedback-ID are no longer given, the rest are.
     assert!(
-        k.insert(&sys, "Communication", bulk(json!({"X-Campaign": "spring", "Precedence": "bulk", "Feedback-ID": "c1:acme"}))).await.is_ok(),
-        "X- names and the other bulk headers are allowed"
+        k.insert(&sys, "Communication", bulk(json!({"Precedence": "bulk", "List-Id": "<news.acme.test>", "Auto-Submitted": "auto-generated"}))).await.is_ok(),
+        "the listed bulk headers are allowed to the system too"
     );
-    let by_person = k.insert(alice, "Communication", bulk(json!({"List-Id": "<mine>"}))).await;
-    assert!(by_person.as_ref().map_or(true, |c| c["headers"].is_null()), "a person cannot set headers: {by_person:?}");
+    for unlisted in [json!({"X-Campaign": "spring"}), json!({"Feedback-ID": "c1:acme"})] {
+        refused(k.insert(&sys, "Communication", bulk(unlisted)).await, "invalid");
+    }
+    // Changed by the lead's instruction (comms-headers): the record's create takes the allow-listed `headers` from anyone who
+    // may create a communication, so a person's listed header is kept, and what is not listed is refused (tests/comms_it/headers.rs).
+    let by_person = k.insert(alice, "Communication", bulk(json!({"List-Id": "<mine>"}))).await.expect("a listed header by a person");
+    assert_eq!(by_person["headers"], json!({"List-Id": "<mine>"}));
+    refused(k.insert(alice, "Communication", bulk(json!({"X-Mine": "x"}))).await, "invalid");
     smtp.set_mode(Mode::Permanent);
     let bounced = uid(&t.ok(alice, "POST", "/send", &[], json!({"to": "nobody@globex.test", "subject": "Hello", "content": "Hi"})).await);
     t.drain().await;
@@ -1656,6 +1664,7 @@ BEGIN:VEVENT\r\nUID:ext-2@example.com\r\nSUMMARY:Holiday\r\nDTSTART;VALUE=DATE:2
     interapp_mail(&t, &users).await;
     headers::mail_headers(&t, &users, &smtp).await;
     headers::mail_importance(&t, &users, &smtp).await;
+    headers::mail_headers_as_the_system(&t).await;
     chat_previews(&t, &users).await;
     chat_webhooks(&t, &users).await;
     hosted_mail(&t, &admin, &users, &imap).await;

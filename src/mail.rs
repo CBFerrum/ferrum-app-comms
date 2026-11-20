@@ -443,7 +443,11 @@ fn given_headers(doc: &mut Doc) -> Result<()> {
 /// The fields a new outgoing mail answers and threads by, however it is made (Mail's screen, another app through the
 /// record's create, `outbound::send`): checked and written in one form before threading reads them.
 async fn checked_reply_fields(hc: &mut HookCtx<'_>, doc: &mut Doc) -> Result<()> {
-    if !hc.ctx.is_system {
+    // Every caller's headers are checked, the system's included: another app's `call_tx` runs the create as the system, and
+    // Comms' own send (`outbound::send`) is this same create. Only mail that is recorded, not sent (filed or arrived, the
+    // same test as `validate`'s), keeps the headers it carried.
+    let recorded = hc.ctx.is_system && s(doc, "channel") == Some("Email") && matches!(s(doc, "status"), Some("Received" | "Sent"));
+    if !recorded {
         given_headers(doc)?;
     }
     let shown = |v: &str| util::cut(&util::clean_line(v, 80), 80);
