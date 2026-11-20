@@ -47,7 +47,7 @@ pub(crate) struct Server {
     pub(crate) url: String,
     pub(crate) key: String,
     /// The version of the vault's secret that signs, the one `key` names; none: its current one.
-    version: Option<i32>,
+    pub(crate) version: Option<i32>,
 }
 
 /// A setting (`ferrum_kernel::env`: the environment, else the settings table), read at each use.
@@ -103,6 +103,11 @@ pub(crate) async fn signed(k: &Kernel, server: &Server, claims: &Value) -> Resul
     Ok(format!("{unsigned}.{}", URL_SAFE_NO_PAD.encode(signature)))
 }
 
+/// `message` signed as Comms signs a pass (HMAC-SHA256 by the vault's secret), to check a pass it signed before.
+pub(crate) async fn sign(k: &Kernel, server: &Server, message: &[u8]) -> Result<Vec<u8>> {
+    keys::MEET_SECRET.sign_at(k, message, server.version).await
+}
+
 fn unsigned(claims: &Value) -> String {
     format!("{}.{}", URL_SAFE_NO_PAD.encode(r#"{"alg":"HS256","typ":"JWT"}"#), URL_SAFE_NO_PAD.encode(claims.to_string()))
 }
@@ -135,6 +140,12 @@ pub async fn handle(k: &Kernel, ctx: &Ctx, req: &SiteRequest, path: &[&str]) -> 
         ("POST", ["rooms"]) => Ok(created(new_room(k, ctx, util::body_json(req)?).await?)),
         ("POST", ["room", id, "guest-link"]) => Ok(ok(guest_link(k, ctx, uuid(id)?, true).await?)),
         ("DELETE", ["room", id, "guest-link"]) => Ok(ok(guest_link(k, ctx, uuid(id)?, false).await?)),
+        ("GET", [kind, id, "knocks"]) => Ok(ok(knocks(k, ctx, kind, uuid(id)?).await?)),
+        ("GET", [kind, id, "breakouts"]) => Ok(ok(crate::breakouts::state(k, ctx, kind, uuid(id)?).await?)),
+        ("POST", [kind, id, "breakout", "token"]) => {
+            let server = server(k).await?;
+            Ok(ok(crate::breakouts::member_pass(k, ctx, &server, kind, uuid(id)?, &util::body_json(req)?).await?))
+        }
         ("POST", [kind, id, "token"]) => {
             let server = server(k).await?;
             let id = id.parse().map_err(|_| Error::NotFound("Meeting".into()))?;
@@ -176,13 +187,31 @@ async fn join(k: &Kernel, ctx: &Ctx, server: &Server, kind: &str, id: Uuid) -> R
     let host = crate::hosts::is_host(k, &mut tx, ctx, kind, id).await?;
     tx.commit().await?;
     let (meeting, recording_by) = crate::hosts::ensure_meeting(k, ctx.tenant, kind, id).await?;
+    let lobby: Option<Option<String>> = {
+        let mut tx = k.db.tenant_tx(ctx.tenant).await?;
+        let mode = sqlx::query_scalar("select lobby from e_meeting where tenant_id = $1 and id = $2").bind(ctx.tenant).bind(meeting).fetch_optional(&mut *tx).await?;
+        tx.commit().await?;
+        mode
+    };
     let name = if ctx.full_name.trim().is_empty() { ctx.email.clone() } else { ctx.full_name.clone() };
     // Each joining is its own participant, so a person can be in from two devices.
     let identity = format!("{}.{}", ctx.user.simple(), hex::encode(rand::random::<[u8; 4]>()));
     let token = token(k, server, &identity, &name, &room, chrono::Utc::now().timestamp()).await?;
     Ok(
-        json!({"url": server.url, "token": token, "title": title, "guest_path": guest_path, "identity": identity, "meeting": meeting, "host": host, "recording_by": recording_by}),
+        json!({"url": server.url, "token": token, "title": title, "guest_path": guest_path, "identity": identity, "meeting": meeting, "host": host, "recording_by": recording_by, "lobby": lobby.flatten().unwrap_or_else(|| "Off".into())}),
     )
+}
+
+/// `GET /meet/{kind}/{id}/knocks`: the people waiting to be let in, for a host.
+async fn knocks(k: &Kernel, ctx: &Ctx, kind: &str, id: Uuid) -> Result<Value> {
+    admit(k, ctx, kind, id).await?;
+    let mut tx = k.db.tenant_tx(ctx.tenant).await?;
+    let host = crate::hosts::is_host(k, &mut tx, ctx, kind, id).await?;
+    tx.commit().await?;
+    if !host {
+        return Err(Error::Forbidden("only a host of this meeting can do this".into()));
+    }
+    crate::lobby::waiting(k, ctx.tenant, &room_name(ctx.tenant, kind, id)).await
 }
 
 /// Who may start and stop a recording: everyone who may join, or only hosts when the meeting says so.
@@ -205,7 +234,7 @@ pub(crate) fn room_name(tenant: Uuid, kind: &str, id: Uuid) -> String {
 }
 
 /// A meeting's title when this person may join it, and a room's guest link.
-async fn admit(k: &Kernel, ctx: &Ctx, kind: &str, id: Uuid) -> Result<(String, Option<String>)> {
+pub(crate) async fn admit(k: &Kernel, ctx: &Ctx, kind: &str, id: Uuid) -> Result<(String, Option<String>)> {
     let mut tx = k.db.tenant_tx(ctx.tenant).await?;
     let mut kept_key = None;
     let title = match kind {
@@ -645,13 +674,19 @@ pub async fn guest(k: &Kernel, req: &SiteRequest) -> Result<SiteResponse> {
             if removed {
                 return Err(Error::Forbidden("you were removed from this meeting".into()));
             }
-            let identity = format!("guest.{}.{}", hex::encode(&email), hex::encode(rand::random::<[u8; 4]>()));
             let name = typed.unwrap_or(signed_name);
+            if let Some(wait) = crate::lobby::gate(k, req, &body, "room", room, &title, &name).await? {
+                return Ok(wait);
+            }
+            let identity = format!("guest.{}.{}", hex::encode(&email), hex::encode(rand::random::<[u8; 4]>()));
             let pass = token(k, &server, &identity, &format!("{name} (guest)"), &room_name(tenant, "room", room), chrono::Utc::now().timestamp()).await?;
             return Ok(ok(json!({"url": server.url, "token": pass, "title": title, "name": name})));
         }
         _ => return Err(gone()),
     };
+    if let Some(wait) = crate::lobby::gate(k, req, &body, kind, id, &title, &name).await? {
+        return Ok(wait);
+    }
     let identity = format!("guest.{}", hex::encode(rand::random::<[u8; 6]>()));
     let pass = token(k, &server, &identity, &format!("{name} (guest)"), &room_name(tenant, kind, id), chrono::Utc::now().timestamp()).await?;
     Ok(ok(json!({"url": server.url, "token": pass, "title": title, "name": name})))

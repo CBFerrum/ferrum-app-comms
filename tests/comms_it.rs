@@ -23,6 +23,8 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use uuid::Uuid;
 
+mod meet_rooms;
+
 const PASSWORD: &str = "Correct-Horse-9";
 
 fn obj(v: Value) -> Doc {
@@ -114,6 +116,7 @@ impl Egress {
                             ),
                             "/twirp/livekit.RoomService/MutePublishedTrack" => (200, json!({"track": {"sid": body["track_sid"], "muted": true}})),
                             "/twirp/livekit.RoomService/RemoveParticipant" => (200, json!({})),
+                            "/twirp/livekit.RoomService/SendData" => (200, json!({})),
                             "/twirp/livekit.Egress/StopEgress" => {
                                 s.store(true, Ordering::SeqCst);
                                 (200, json!({"egress_id": body["egress_id"], "status": "EGRESS_ENDING"}))
@@ -1559,6 +1562,8 @@ BEGIN:VEVENT\r\nUID:ext-2@example.com\r\nSUMMARY:Holiday\r\nDTSTART;VALUE=DATE:2
     livekit.refuse.store(false, std::sync::atomic::Ordering::SeqCst);
     app_meetings(&t, &users, &livekit).await;
     meet_hosts(&t, &users, &livekit).await;
+    meet_rooms::meet_lobby(&t, &users).await;
+    meet_rooms::meet_breakouts(&t, &users, &livekit).await;
     // ───────────── LiveKit's key and secret from Comms' vault ─────────────
     let signed_with = |token: &str, secret: &str| {
         use hmac::Mac;

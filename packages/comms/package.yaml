@@ -1,5 +1,5 @@
 package: comms
-version: 0.13.0
+version: 0.13.1
 label: Communication
 description: Mail (accounts, threaded communications on any record, templates, inbound mail), team chat and calendars with ICS.
 # The people mail goes to and the address book calendar and contacts apps read (Ferrum
@@ -64,4 +64,4 @@ roles:
       - {entity: ChatMessage, read: true, write: true, create: true, delete: true, export: true}
       - {entity: ChatStatus, read: true, write: true, delete: true}
       - {entity: ChatWebhook, read: true, write: true, create: true, delete: true}
-export_tables: [comms_reminder_log, comms_meeting, comms_mail_route, comms_mail_filing, comms_meeting_denied]
+export_tables: [comms_reminder_log, comms_meeting, comms_mail_route, comms_mail_filing, comms_meeting_denied, comms_meeting_knock]

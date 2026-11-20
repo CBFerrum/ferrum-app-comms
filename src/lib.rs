@@ -5,6 +5,7 @@
 
 mod account;
 mod arrivals;
+mod breakouts;
 mod calendar;
 mod calendars;
 mod chat;
@@ -18,6 +19,7 @@ pub mod ics;
 pub mod inbound;
 mod itip;
 mod keys;
+mod lobby;
 mod mail;
 mod mailadmin;
 pub(crate) mod meet;
@@ -110,6 +112,7 @@ pub async fn maintenance_with(k: &Kernel, tenant: Uuid, mailboxes: &dyn MailboxC
         ("calendar subscriptions", subscribe::run(k, tenant, SUBSCRIBE_BUDGET).await),
         ("meeting attendance", meetings::upkeep(k, tenant).await),
         ("meeting removals", hosts::purge(k, tenant).await.map(|n| n as usize)),
+        ("meeting knocks", lobby::purge(k, tenant).await.map(|n| n as usize)),
         ("hosted mail", hosted::reconcile_due(k, tenant).await.map(|_| 0)),
         ("purge", purge(k, tenant).await),
     ];

@@ -9,6 +9,8 @@
     - {name: meeting_kind, type: select, options: [room, channel, event], required: true, read_only: true, in_filter: true}
     - {name: source, type: data, required: true, read_only: true, max_length: 36, description: "The channel's, event's or room's id"}
     - {name: recording_by, type: select, options: [Everyone, Hosts], default: Everyone, read_only: true, description: "Who may start and stop a recording"}
+    - {name: lobby, type: select, options: [Off, Guests], default: Off, read_only: true, description: "Guests: people outside the workspace wait until a host lets them in"}
+    - {name: breakouts, type: json, read_only: true, no_copy: true, description: "The breakout rooms while they are open: {open, opened_at, rooms: [{n, name}], seats: {who: n}, self_select, message: {text, at}}"}
   list: {columns: [room, meeting_kind, recording_by], sort: room asc}
   # A host's controls, carried out by the meeting server after the commit (a job, tried again when it cannot be
   # reached): the screen's buttons and a host's agent use the same operations. Who is host is checked by the handler.
@@ -54,3 +56,71 @@
         effect: transactional_action
         completion: Who may record is changed
         returns: {type: object, properties: {recording_by: {type: string}}}
+    # The waiting room: who waits is Comms' own state (comms_meeting_knock); a decision is made once.
+    - name: set_lobby
+      label: Waiting Room
+      permission: read
+      hidden: true
+      params:
+        - {name: mode, label: Waiting room, type: select, options: [Off, Guests], required: true}
+      contract:
+        effect: transactional_action
+        completion: The waiting room is on or off for this meeting
+        returns: {type: object, properties: {lobby: {type: string}}}
+    - name: admit
+      label: Let In
+      permission: read
+      hidden: true
+      params:
+        - {name: knock, label: Person waiting, type: data, required: true, description: "The id of the person waiting, as the list of people waiting gives it"}
+      contract:
+        effect: transactional_action
+        completion: That person may collect one pass
+        compensate_with: refuse
+        returns: {type: object, properties: {knock: {type: string}, state: {type: string}}}
+    - name: refuse
+      label: Turn Away
+      permission: read
+      hidden: true
+      params:
+        - {name: knock, label: Person waiting, type: data, required: true, description: "The id of the person waiting, as the list of people waiting gives it"}
+      contract:
+        effect: transactional_action
+        completion: That person is told they were not let in
+        compensate_with: admit
+        returns: {type: object, properties: {knock: {type: string}, state: {type: string}}}
+    # Breakout rooms: the plan is kept on the meeting; the meeting server is told after the commit.
+    - name: open_breakouts
+      label: Open Breakout Rooms
+      permission: read
+      hidden: true
+      params:
+        - {name: rooms, label: Rooms, type: int, required: true, description: "How many rooms, 2 to 20"}
+        - {name: seats, label: Seats, type: text, description: "A JSON object: who (a user id, or a guest's identity without its last part) to a room number"}
+        - {name: self_select, label: Let people choose, type: check}
+      contract:
+        effect: external_effect
+        unknown_outcome: reconcile
+        completion: The rooms are open with this receipt; people in the call are told within seconds
+        compensate_with: close_breakouts
+        returns: {type: object, properties: {rooms: {type: integer}}}
+    - name: close_breakouts
+      label: Close Breakout Rooms
+      permission: read
+      hidden: true
+      contract:
+        effect: external_effect
+        unknown_outcome: reconcile
+        completion: The rooms are closing; everyone is told at once and the rooms are shut 30 seconds later
+        returns: {type: object, properties: {closed: {type: boolean}}}
+    - name: broadcast
+      label: Message to All Rooms
+      permission: read
+      hidden: true
+      params:
+        - {name: text, label: Message, type: text, required: true, description: "Up to 500 characters, plain text"}
+      contract:
+        effect: external_effect
+        unknown_outcome: reconcile
+        completion: The message is kept with the meeting and every room is told to show it
+        returns: {type: object, properties: {sent: {type: boolean}}}
