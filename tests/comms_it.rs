@@ -23,6 +23,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use uuid::Uuid;
 
+mod holidays;
 mod meet_rooms;
 mod tasks;
 
@@ -1674,6 +1675,7 @@ BEGIN:VEVENT\r\nUID:ext-2@example.com\r\nSUMMARY:Holiday\r\nDTSTART;VALUE=DATE:2
     app_inbound(&t, &admin, &users, &smtp).await;
     mail_sockets(&t, mgr, &smtp, port).await;
     tasks::calendar_tasks(&t, &admin, &users).await;
+    holidays::holiday_calendars(&t, &users).await;
 
     // ───────────── the email report's days are the workspace's ─────────────
     // No clock is set: the workspace moves to a zone whose day is not UTC's now (Pago Pago before 10:00 UTC, Kiritimati

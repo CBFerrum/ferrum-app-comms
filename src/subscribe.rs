@@ -368,7 +368,7 @@ pub async fn subscribe(k: &Kernel, ctx: &Ctx, body: Map<String, Value>, allow_pr
 /// A subscription as its owner reads it: where from (the host only), when it last worked, and what happened.
 pub fn summary(doc: &Doc) -> Value {
     json!({"label": doc.get("feed_label"), "fetched_at": util::time(doc, "fetched_at").map(util::ts), "result": doc.get("fetch_result"),
-        "failures": util::int(doc, "fetch_failures"), "remind": util::b(doc, "remind")})
+        "failures": util::int(doc, "fetch_failures"), "remind": util::b(doc, "remind"), "holiday": doc.get("holiday_calendar")})
 }
 
 #[cfg(test)]

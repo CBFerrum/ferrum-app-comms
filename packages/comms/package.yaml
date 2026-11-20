@@ -1,5 +1,5 @@
 package: comms
-version: 0.13.2
+version: 0.13.3
 label: Communication
 description: Mail (accounts, threaded communications on any record, templates, inbound mail), team chat and calendars with ICS.
 # The people mail goes to and the address book calendar and contacts apps read (Ferrum
@@ -11,7 +11,7 @@ modules:
     label: Communication
     icon: mail
     order: 40
-    items: [Communication, CalendarEvent, EmailTemplate, EmailAccount, EmailGroup, EmailGroupMember, ChatChannel, ChatMessage, ChatStatus, ChatWebhook, Meeting, CalendarTask,
+    items: [Communication, CalendarEvent, EmailTemplate, EmailAccount, EmailGroup, EmailGroupMember, ChatChannel, ChatMessage, ChatStatus, ChatWebhook, Meeting, CalendarTask, HolidayCalendar,
             CommsSettings, HostedMailbox, SharedMailbox, report:email_activity, report:chat_activity]
 
 # What a personal-data request exports and erases for a person (their email): the messages they
@@ -32,6 +32,7 @@ roles:
       - {entity: EmailTemplate, read: true}
       - {entity: CalendarEvent, read: true, write: true, create: true, delete: true, if_owner: true}
       - {entity: Calendar, read: true, if_owner: true}
+      - {entity: HolidayCalendar, read: true}
       # Their own to-dos: nobody else sees them.
       - {entity: CalendarTask, read: true, write: true, create: true, delete: true, if_owner: true}
       # The channels they are in and those channels' messages (what chat's operations act on; also their search and agent).
@@ -51,6 +52,7 @@ roles:
     description: Email accounts and their credentials, templates, mailing lists and every communication.
     permissions:
       - {entity: Meeting, read: true}
+      - {entity: HolidayCalendar, read: true, write: true, create: true, delete: true, export: true, import: true}
       - {entity: Communication, read: true, write: true, create: true, delete: true, export: true}
       - {entity: EmailAccount, read: true, write: true, create: true, delete: true}
       - {entity: EmailTemplate, read: true, write: true, create: true, delete: true, export: true, import: true}
