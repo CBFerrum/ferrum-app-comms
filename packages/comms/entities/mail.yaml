@@ -9,7 +9,14 @@
     - {name: chat_link_previews, type: select, options: [On, Off], default: On, label: Link Previews in Chat, description: "On: the server fetches the title and description of links posted in Chat. The linked site sees that someone here posted its link, and a one-use link (a sign-in link pasted by mistake) is used up by the fetch"}
     - {name: mail_domain, type: data, max_length: 253, label: Mail Domain, description: "With hosted mail (a Stalwart server the operator runs): the domain whose people get a mailbox there, e.g. acme.com. Empty: no hosted mailboxes"}
   actions:
-    - {name: sync_mail, label: Sync Mailboxes, permission: write}
+    - name: sync_mail
+      label: Sync Mailboxes
+      permission: write
+      contract:
+        effect: external_effect
+        unknown_outcome: reconcile
+        completion: The hosted mailboxes follow the people and the Mail Domain as of now; the answer counts what each step did and lists what failed, with its reason
+        returns: {type: object, properties: {failed: {type: array, items: {type: object}}}, additionalProperties: true}
 
 - name: HostedMailbox
   label: Hosted Mailbox
@@ -85,7 +92,15 @@
     - {name: last_polled_at, type: datetime, read_only: true, no_copy: true}
     - {name: last_poll_error, type: text, read_only: true, no_copy: true}
   actions:
-    - {name: rotate_inbound_token, label: New Inbound Webhook URL, permission: write, confirm: "A new secret URL is created and the previous one stops working. Continue?"}
+    - name: rotate_inbound_token
+      label: New Inbound Webhook URL
+      permission: write
+      confirm: "A new secret URL is created and the previous one stops working. Continue?"
+      contract:
+        effect: transactional_action
+        completion: The account has a new secret inbound address and the one before no longer takes mail
+        answer_once: {fields: [token, path, url], then: "Make a new address with New Inbound Webhook URL"}
+        returns: {type: object, properties: {token: {type: string}, path: {type: string}, url: {type: [string, "null"]}, note: {type: string}}}
   form:
     - {label: Account, fields: [account_name, email_address, display_name, company]}
     - {label: Sending (SMTP), fields: [enable_outgoing, default_outgoing, smtp_host, smtp_port, smtp_security, smtp_username, smtp_password, signature]}
@@ -144,7 +159,14 @@
     - {name: hidden_from_inbox, type: check, read_only: true, no_copy: true, description: "An app took this message and its registration says people's lists leave it out"}
   indexes: [[reference_entity, reference_id], [status, next_attempt_at], [communication_date]]
   actions:
-    - {name: retry, label: Retry Sending, permission: write, condition: "doc.status == 'Failed' || doc.status == 'Withheld'"}
+    - name: retry
+      label: Retry Sending
+      permission: write
+      condition: "doc.status == 'Failed' || doc.status == 'Withheld'"
+      contract:
+        effect: transactional_action
+        completion: The email is queued again with its attempts counted from none; it leaves after the commit, as any queued mail does
+        returns: {type: object, properties: {status: {type: string}}}
   form:
     - {label: Message, fields: [channel, direction, status, communication_date, email_account, sender, sender_name, recipients, cc, bcc, subject, content, text_content, attachments, importance, request_receipt]}
     - {label: Linked To, fields: [reference_entity, reference_id, reply_to, seen]}

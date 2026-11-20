@@ -205,6 +205,9 @@ mod tests {
         for (entity, names) in [
             ("Meeting", &["mute", "remove", "end", "set_recording", "set_lobby", "admit", "refuse", "open_breakouts", "close_breakouts", "broadcast"][..]),
             ("HolidayCalendar", &["subscribe"][..]),
+            ("Communication", &["retry"][..]),
+            ("EmailAccount", &["rotate_inbound_token"][..]),
+            ("CommsSettings", &["sync_mail"][..]),
         ] {
             for name in names {
                 let a = find(entity).actions.iter().find(|a| a.name == *name).unwrap_or_else(|| panic!("action {name}"));
