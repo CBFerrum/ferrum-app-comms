@@ -322,13 +322,15 @@ fn is_outgoing_email(doc: &Doc) -> bool {
 /// of `EXTRA_HEADERS`, and the three that thread and answer, which are moved into the fields that carry them (one path:
 /// the same checks, one header on the message). Anything else is refused by name; the platform's own (From, To, Date,
 /// Message-ID, DKIM-Signature, Return-Path) can never be given. Names compare in any case; a value is one line.
-const GIVEN_HEADERS: [&str; 8] = ["list-unsubscribe", "list-unsubscribe-post", "list-id", "precedence", "auto-submitted", "reply-to", "in-reply-to", "references"];
+const GIVEN_HEADERS: [&str; 8] =
+    ["list-unsubscribe", "list-unsubscribe-post", "list-id", "precedence", "auto-submitted", "reply-to", "in-reply-to", "references"];
 
 /// A `List-Unsubscribe` value: one to four `<https://…>` or `<mailto:…>` entries. An https entry must pass what a link in
 /// a Chat message passes (https, a host name, the default port, no name or password); resolving its host is the
 /// recipient's affair, not a call this server makes inside a transaction. Whether it holds an https entry.
 fn list_unsubscribe(value: &str) -> std::result::Result<bool, String> {
-    let bad = || "List-Unsubscribe is one to four entries, each <https://…> or <mailto:…>, with a host name, the default port and no name or password".to_string();
+    let bad =
+        || "List-Unsubscribe is one to four entries, each <https://…> or <mailto:…>, with a host name, the default port and no name or password".to_string();
     let (mut rest, mut entries, mut https) = (value.trim(), 0, false);
     while !rest.is_empty() {
         let inner = rest.strip_prefix('<').and_then(|r| r.split_once('>')).ok_or_else(bad)?;
@@ -383,7 +385,10 @@ fn given_headers(doc: &mut Doc) -> Result<()> {
         if !GIVEN_HEADERS.contains(&lower.as_str()) {
             return Err(Error::field(
                 "headers",
-                format!("'{}' may not be given: only List-Unsubscribe, List-Unsubscribe-Post, List-Id, Precedence, Auto-Submitted, Reply-To, In-Reply-To and References", shown(name)),
+                format!(
+                    "'{}' may not be given: only List-Unsubscribe, List-Unsubscribe-Post, List-Id, Precedence, Auto-Submitted, Reply-To, In-Reply-To and References",
+                    shown(name)
+                ),
             ));
         }
         if !seen.insert(lower.clone()) {
@@ -419,7 +424,9 @@ fn given_headers(doc: &mut Doc) -> Result<()> {
                     _ => "mail_references",
                 };
                 match s(doc, field) {
-                    Some(have) if have.trim() != value => return Err(Error::field("headers", format!("{} is given here and in {field}, differently", shown(name)))),
+                    Some(have) if have.trim() != value => {
+                        return Err(Error::field("headers", format!("{} is given here and in {field}, differently", shown(name))));
+                    }
                     _ => {
                         doc.insert(field.into(), json!(value));
                     }
@@ -1206,7 +1213,9 @@ pub async fn send(k: &Kernel, ctx: &Ctx, body: Map<String, Value>) -> Result<Val
     for (k, v) in [("recipients", "to"), ("cc", "cc"), ("bcc", "bcc")] {
         doc.insert(k.into(), json!(recipients_value(body.get(v).or(body.get(k)))));
     }
-    for f in ["text_content", "email_account", "reference_entity", "reference_id", "reply_to", "attachments", "communication_date", "importance", "request_receipt"] {
+    for f in
+        ["text_content", "email_account", "reference_entity", "reference_id", "reply_to", "attachments", "communication_date", "importance", "request_receipt"]
+    {
         if let Some(v) = body.get(f) {
             doc.insert(f.into(), v.clone());
         }

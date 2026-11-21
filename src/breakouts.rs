@@ -97,7 +97,8 @@ pub(crate) fn open(doc: &Doc, params: &Value) -> Result<(Value, Value)> {
         .ok_or_else(|| Error::field("rooms", format!("2 to {MAX_ROOMS} rooms")))?;
     let seats = seats_of(params.get("seats"), rooms)?;
     let self_select = matches!(params.get("self_select"), Some(Value::Bool(true))) || params.get("self_select").and_then(Value::as_str) == Some("true");
-    let stored = json!({"open": true, "opened_at": util::ts(util::now()), "rooms": rooms_of(rooms), "seats": seats, "self_select": self_select, "message": null});
+    let stored =
+        json!({"open": true, "opened_at": util::ts(util::now()), "rooms": rooms_of(rooms), "seats": seats, "self_select": self_select, "message": null});
     let command = json!({"command": "poke", "rooms": [s(doc, "room").unwrap_or_default()]});
     Ok((stored, command))
 }
@@ -213,7 +214,11 @@ pub(crate) async fn member_pass(k: &Kernel, ctx: &Ctx, server: &Server, kind: &s
 }
 
 fn rooms_name(plan: &Value, n: i64) -> String {
-    plan["rooms"].as_array().and_then(|r| r.iter().find(|r| r["n"] == json!(n))).and_then(|r| r["name"].as_str()).map_or_else(|| format!("Room {n}"), str::to_string)
+    plan["rooms"]
+        .as_array()
+        .and_then(|r| r.iter().find(|r| r["n"] == json!(n)))
+        .and_then(|r| r["name"].as_str())
+        .map_or_else(|| format!("Room {n}"), str::to_string)
 }
 
 /// What a pass Comms signed says: who it is for and for which room.
@@ -242,7 +247,11 @@ pub(crate) async fn verify_pass(k: &Kernel, server: &Server, pass: &str, now: i6
     if claims["iss"] != json!(server.key) || claims["exp"].as_i64().is_none_or(|e| e <= now) || claims["video"]["roomJoin"] != json!(true) {
         return None;
     }
-    Some(Claims { identity: claims["sub"].as_str()?.to_string(), name: claims["name"].as_str().unwrap_or_default().to_string(), room: claims["video"]["room"].as_str()?.to_string() })
+    Some(Claims {
+        identity: claims["sub"].as_str()?.to_string(),
+        name: claims["name"].as_str().unwrap_or_default().to_string(),
+        room: claims["video"]["room"].as_str()?.to_string(),
+    })
 }
 
 /// `POST /api/site/{tenant}/comms/meet/breakout {pass, room?, back?}`: a guest moves into a breakout room, or back to the
@@ -266,7 +275,11 @@ pub async fn guest(k: &Kernel, req: &SiteRequest) -> Result<SiteResponse> {
             return Err(failed());
         }
         let mut tx = k.db.tenant_tx(tenant).await?;
-        let exists: bool = sqlx::query_scalar("select exists (select 1 from e_meeting where tenant_id = $1 and room = $2)").bind(tenant).bind(main).fetch_one(&mut *tx).await?;
+        let exists: bool = sqlx::query_scalar("select exists (select 1 from e_meeting where tenant_id = $1 and room = $2)")
+            .bind(tenant)
+            .bind(main)
+            .fetch_one(&mut *tx)
+            .await?;
         let removed = crate::hosts::denied(&mut tx, tenant, main, &who).await?;
         tx.commit().await?;
         if !exists || removed {

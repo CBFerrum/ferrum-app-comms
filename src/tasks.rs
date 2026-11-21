@@ -16,7 +16,7 @@ pub struct TaskHook;
 #[async_trait]
 impl DocHook for TaskHook {
     async fn before_validate(&self, hc: &mut HookCtx<'_>, doc: &mut Doc) -> Result<()> {
-        if !doc.contains_key("created_at") && !(hc.ctx.is_system && s(doc, "owner").is_some()) {
+        if !(doc.contains_key("created_at") || hc.ctx.is_system && s(doc, "owner").is_some()) {
             doc.insert("owner".into(), json!(hc.ctx.email.to_lowercase()));
         }
         if s(doc, "ical_uid").is_none() {
@@ -61,7 +61,8 @@ impl DocHook for TaskHook {
 
     /// A new due time or reminder reminds again.
     async fn after_save(&self, hc: &mut HookCtx<'_>, doc: &Doc, old: Option<&Doc>) -> Result<()> {
-        let moved = old.is_some_and(|o| util::time(o, "due_at") != util::time(doc, "due_at") || o.get("remind_minutes_before") != doc.get("remind_minutes_before"));
+        let moved =
+            old.is_some_and(|o| util::time(o, "due_at") != util::time(doc, "due_at") || o.get("remind_minutes_before") != doc.get("remind_minutes_before"));
         if moved {
             sqlx::query("update e_calendar_task set reminded_at = null where tenant_id = $1 and id = $2 and reminded_at is not null")
                 .bind(hc.ctx.tenant)
@@ -94,7 +95,7 @@ pub async fn list(k: &Kernel, ctx: &Ctx, req: &SiteRequest) -> Result<SiteRespon
             (None, None) => key(c, "created_at").cmp(&key(a, "created_at")),
         });
     } else {
-        rows.sort_by(|a, c| key(c, "completed_at").cmp(&key(a, "completed_at")));
+        rows.sort_by_key(|c| std::cmp::Reverse(key(c, "completed_at")));
     }
     rows.truncate(limit as usize);
     Ok(util::ok(json!({"tasks": rows})))
@@ -105,7 +106,7 @@ pub async fn fire_task_reminders(k: &Kernel, tenant: Uuid) -> Result<usize> {
     let mut tx = k.db.tenant_tx(tenant).await?;
     let due: Vec<(Uuid, String, String, Option<chrono::DateTime<chrono::Utc>>, bool)> = sqlx::query_as(
         "select id, owner::text, subject, due_at, coalesce(all_day, false) from e_calendar_task where tenant_id = $1 and status = 'Open' and reminded_at is null \
-         and remind_minutes_before is not null and due_at - make_interval(mins => remind_minutes_before) <= now() \
+         and remind_minutes_before is not null and due_at - make_interval(mins => remind_minutes_before::int) <= now() \
          and due_at > now() - interval '5 minutes' limit 500",
     )
     .bind(tenant)
@@ -115,14 +116,16 @@ pub async fn fire_task_reminders(k: &Kernel, tenant: Uuid) -> Result<usize> {
     let mut fired = 0;
     for (id, owner, subject, due_at, all_day) in due {
         let mut tx = k.db.tenant_tx(tenant).await?;
-        let hit: Option<Uuid> = sqlx::query_scalar("update e_calendar_task set reminded_at = now() where tenant_id = $1 and id = $2 and reminded_at is null returning id")
-            .bind(tenant)
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await?;
+        let hit: Option<Uuid> =
+            sqlx::query_scalar("update e_calendar_task set reminded_at = now() where tenant_id = $1 and id = $2 and reminded_at is null returning id")
+                .bind(tenant)
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await?;
         if hit.is_some() {
             if let Some(user) = util::user_id(&mut tx, tenant, &owner).await? {
-                let when = due_at.map(|d| if all_day { d.format("%a %-d %b %Y (all day)").to_string() } else { d.format("%a %-d %b %Y %H:%M UTC").to_string() });
+                let when =
+                    due_at.map(|d| if all_day { d.format("%a %-d %b %Y (all day)").to_string() } else { d.format("%a %-d %b %Y %H:%M UTC").to_string() });
                 let title = util::cut(&format!("Task due: {subject}"), 200);
                 notify::send_kind(&mut tx, tenant, user, "comms.reminder", "inapp", &title, when.as_deref(), Some("CalendarTask"), Some(id)).await?;
             }

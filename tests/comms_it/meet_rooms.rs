@@ -54,7 +54,11 @@ pub(super) async fn meet_lobby(t: &T, users: &HashMap<String, Ctx>) {
 
     // the_switch_is_set_by_its_operation_only, by a host only
     k.update(alice, "Meeting", meeting, obj(json!({"lobby": "Guests"})), None).await.ok();
-    assert_eq!(t.scalar::<Option<String>>("select lobby from e_meeting where tenant_id = $1 and id = $2", Some(meeting)).await.unwrap_or_default(), "", "a plain edit does not set it");
+    assert_eq!(
+        t.scalar::<Option<String>>("select lobby from e_meeting where tenant_id = $1 and id = $2", Some(meeting)).await.unwrap_or_default(),
+        "",
+        "a plain edit does not set it"
+    );
     for (who, key) in [(bob, "bob-lobby"), (dave, "dave-lobby")] {
         refused(control(k, who, "set_lobby", meeting, json!({"mode": "Guests"}), key).await, "forbidden");
     }
@@ -83,7 +87,11 @@ pub(super) async fn meet_lobby(t: &T, users: &HashMap<String, Ctx>) {
         refused(control(k, who, "admit", meeting, json!({"knock": id}), key).await, "forbidden");
         refused(control(k, who, "refuse", meeting, json!({"knock": id}), &format!("{key}-r")).await, "forbidden");
     }
-    assert_eq!(knock("203.0.113.11", json!({"token": link, "name": "Sam", "knock": held})).await.unwrap()["waiting"], json!(true), "still waiting after a refused admit");
+    assert_eq!(
+        knock("203.0.113.11", json!({"token": link, "name": "Sam", "knock": held})).await.unwrap()["waiting"],
+        json!(true),
+        "still waiting after a refused admit"
+    );
     let admitted = control(k, alice, "admit", meeting, json!({"knock": id}), "admit-1").await.unwrap();
     assert_eq!(admitted.result, json!({"knock": id, "state": "admitted"}));
     let pass = knock("203.0.113.11", json!({"token": link, "name": "Sam", "knock": held})).await.unwrap();
@@ -93,7 +101,8 @@ pub(super) async fn meet_lobby(t: &T, users: &HashMap<String, Ctx>) {
     refused(knock("203.0.113.11", json!({"token": link, "name": "Sam", "knock": held})).await, "not found");
     let two = knock("203.0.113.12", json!({"token": link, "name": "Ann"})).await.unwrap();
     let two_knock = two["knock"].as_str().unwrap().to_string();
-    let two_id: String = t.scalar::<Uuid>("select id from comms_meeting_knock where tenant_id = $1 and name = 'Ann' and ($2::uuid is null or true)", None).await.to_string();
+    let two_id: String =
+        t.scalar::<Uuid>("select id from comms_meeting_knock where tenant_id = $1 and name = 'Ann' and ($2::uuid is null or true)", None).await.to_string();
     control(k, alice, "admit", meeting, json!({"knock": two_id}), "admit-2").await.unwrap();
     let (a, b) = tokio::join!(
         knock("203.0.113.12", json!({"token": link, "name": "Ann", "knock": two_knock})),
@@ -104,15 +113,24 @@ pub(super) async fn meet_lobby(t: &T, users: &HashMap<String, Ctx>) {
     // a_refused_guest_is_told_so_and_gets_no_pass
     let three = knock("203.0.113.13", json!({"token": link, "name": "Rex"})).await.unwrap();
     let three_knock = three["knock"].as_str().unwrap().to_string();
-    let three_id: String = t.scalar::<Uuid>("select id from comms_meeting_knock where tenant_id = $1 and name = 'Rex' and ($2::uuid is null or true)", None).await.to_string();
-    assert_eq!(control(k, alice, "refuse", meeting, json!({"knock": three_id}), "refuse-1").await.unwrap().result, json!({"knock": three_id, "state": "refused"}));
+    let three_id: String =
+        t.scalar::<Uuid>("select id from comms_meeting_knock where tenant_id = $1 and name = 'Rex' and ($2::uuid is null or true)", None).await.to_string();
+    assert_eq!(
+        control(k, alice, "refuse", meeting, json!({"knock": three_id}), "refuse-1").await.unwrap().result,
+        json!({"knock": three_id, "state": "refused"})
+    );
     refused(knock("203.0.113.13", json!({"token": link, "name": "Rex", "knock": three_knock})).await, "forbidden");
     refused(control(k, alice, "admit", meeting, json!({"knock": three_id}), "admit-after-refuse").await, "conflict");
-    assert_eq!(control(k, alice, "refuse", meeting, json!({"knock": three_id}), "refuse-again").await.unwrap().result["state"], json!("refused"), "the same decision again is the answer");
+    assert_eq!(
+        control(k, alice, "refuse", meeting, json!({"knock": three_id}), "refuse-again").await.unwrap().result["state"],
+        json!("refused"),
+        "the same decision again is the answer"
+    );
 
     // admit_and_refuse_at_once_decide_once
     knock("203.0.113.14", json!({"token": link, "name": "Kit"})).await.unwrap();
-    let kit: String = t.scalar::<Uuid>("select id from comms_meeting_knock where tenant_id = $1 and name = 'Kit' and ($2::uuid is null or true)", None).await.to_string();
+    let kit: String =
+        t.scalar::<Uuid>("select id from comms_meeting_knock where tenant_id = $1 and name = 'Kit' and ($2::uuid is null or true)", None).await.to_string();
     let (x, y) = tokio::join!(
         control(k, alice, "admit", meeting, json!({"knock": kit}), "race-admit"),
         control(k, alice, "refuse", meeting, json!({"knock": kit}), "race-refuse")
@@ -131,16 +149,25 @@ pub(super) async fn meet_lobby(t: &T, users: &HashMap<String, Ctx>) {
 
     // a_knock_expires_after_ten_minutes
     let old = knock("203.0.113.16", json!({"token": link, "name": "Old"})).await.unwrap();
-    t.exec("update comms_meeting_knock set created_at = now() - interval '11 minutes' where tenant_id = $1 and name = 'Old' and ($2::uuid is null or true)", None).await;
+    t.exec(
+        "update comms_meeting_knock set created_at = now() - interval '11 minutes' where tenant_id = $1 and name = 'Old' and ($2::uuid is null or true)",
+        None,
+    )
+    .await;
     assert!(!knocks(alice).await.unwrap().to_string().contains("Old"), "an expired knock is not listed");
     refused(knock("203.0.113.16", json!({"token": link, "name": "Old", "knock": old["knock"]})).await, "not found");
-    assert_eq!(t.scalar::<i64>("select count(*) from comms_meeting_knock where tenant_id = $1 and name = 'Old' and ($2::uuid is null or true)", None).await, 0, "and it is gone");
+    assert_eq!(
+        t.scalar::<i64>("select count(*) from comms_meeting_knock where tenant_id = $1 and name = 'Old' and ($2::uuid is null or true)", None).await,
+        0,
+        "and it is gone"
+    );
 
     // a_knock_of_another_meeting_is_not_found
     let (other, other_meeting, other_link) = room_with_link(t, alice, "Other house").await;
     control(k, alice, "set_lobby", other_meeting, json!({"mode": "Guests"}), "lobby-other").await.unwrap();
     let theirs = knock("203.0.113.17", json!({"token": other_link, "name": "Zed"})).await.unwrap();
-    let zed: String = t.scalar::<Uuid>("select id from comms_meeting_knock where tenant_id = $1 and name = 'Zed' and ($2::uuid is null or true)", None).await.to_string();
+    let zed: String =
+        t.scalar::<Uuid>("select id from comms_meeting_knock where tenant_id = $1 and name = 'Zed' and ($2::uuid is null or true)", None).await.to_string();
     refused(knock("203.0.113.17", json!({"token": link, "name": "Zed", "knock": theirs["knock"]})).await, "not found");
     refused(control(k, alice, "admit", meeting, json!({"knock": zed}), "wrong-room").await, "not found");
     assert!(!knocks(alice).await.unwrap().to_string().contains("Zed"));
@@ -152,7 +179,11 @@ pub(super) async fn meet_lobby(t: &T, users: &HashMap<String, Ctx>) {
     // turning_it_off_admits_nobody_by_itself
     let late = knock("203.0.113.18", json!({"token": link, "name": "Lee"})).await.unwrap();
     control(k, alice, "set_lobby", meeting, json!({"mode": "Off"}), "lobby-off").await.unwrap();
-    assert_eq!(knock("203.0.113.18", json!({"token": link, "name": "Lee", "knock": late["knock"]})).await.unwrap()["waiting"], json!(true), "who waited keeps waiting");
+    assert_eq!(
+        knock("203.0.113.18", json!({"token": link, "name": "Lee", "knock": late["knock"]})).await.unwrap()["waiting"],
+        json!(true),
+        "who waited keeps waiting"
+    );
     assert!(knock("203.0.113.19", json!({"token": link, "name": "New"})).await.unwrap()["token"].is_string(), "a new guest is not held");
     control(k, alice, "set_lobby", meeting, json!({"mode": "Guests"}), "lobby-on-again").await.unwrap();
 
@@ -165,7 +196,8 @@ pub(super) async fn meet_lobby(t: &T, users: &HashMap<String, Ctx>) {
     )
     .await;
     assert!(matches!(knock("203.0.113.20", json!({"token": link, "name": "Late"})).await, Err(Error::Unavailable(_))));
-    t.exec(&format!("delete from comms_meeting_knock where tenant_id = $1 and room = '{room_name}' and name like 'w%' and ($2::uuid is null or true)"), None).await;
+    t.exec(&format!("delete from comms_meeting_knock where tenant_id = $1 and room = '{room_name}' and name like 'w%' and ($2::uuid is null or true)"), None)
+        .await;
 
     // more_than_ten_knocks_a_minute_from_one_address_are_refused
     let mut last = Ok(Value::Null);
@@ -176,15 +208,30 @@ pub(super) async fn meet_lobby(t: &T, users: &HashMap<String, Ctx>) {
         }
     }
     assert!(matches!(last, Err(Error::TooManyRequests(_))), "{last:?}");
-    t.exec(&format!("delete from comms_meeting_knock where tenant_id = $1 and room = '{room_name}' and name like 'Flood%' and ($2::uuid is null or true)"), None).await;
+    t.exec(
+        &format!("delete from comms_meeting_knock where tenant_id = $1 and room = '{room_name}' and name like 'Flood%' and ($2::uuid is null or true)"),
+        None,
+    )
+    .await;
 
     // an_event_guest_and_an_apps_meeting_guest_wait_alike (the three link shapes share the gate)
     let app_meeting = {
         use ferrum_app_comms::meetings as m;
         let start = chrono::Utc::now() + chrono::Duration::minutes(5);
-        let made = m::create(k, t.tenant, m::NewMeeting { entity: "Booking", record: Uuid::new_v4(), title: "Fitting", starts_at: start, ends_at: start + chrono::Duration::hours(1), host: alice.user })
-            .await
-            .unwrap();
+        let made = m::create(
+            k,
+            t.tenant,
+            m::NewMeeting {
+                entity: "Booking",
+                record: Uuid::new_v4(),
+                title: "Fitting",
+                starts_at: start,
+                ends_at: start + chrono::Duration::hours(1),
+                host: alice.user,
+            },
+        )
+        .await
+        .unwrap();
         let guest = m::guest_link(k, t.tenant, made.id, "Gus Guest", "gus@mail.test").await.unwrap();
         (made.id, guest.url.rsplit('/').next().unwrap().to_string())
     };
@@ -253,7 +300,11 @@ pub(super) async fn meet_breakouts(t: &T, users: &HashMap<String, Ctx>, livekit:
 
     // what the screens read
     let seen = state(bob).await.unwrap();
-    assert_eq!((seen["open"].clone(), seen["seat"].clone(), seen["host"].clone(), seen["rooms"].as_array().unwrap().len()), (json!(true), json!(2), json!(false), 3), "{seen}");
+    assert_eq!(
+        (seen["open"].clone(), seen["seat"].clone(), seen["host"].clone(), seen["rooms"].as_array().unwrap().len()),
+        (json!(true), json!(2), json!(false), 3),
+        "{seen}"
+    );
     assert!(seen.get("seats").is_none(), "only hosts see who sits where");
     assert!(state(alice).await.unwrap()["seats"].is_object());
 
@@ -329,7 +380,13 @@ pub(super) async fn meet_breakouts(t: &T, users: &HashMap<String, Ctx>, livekit:
     elsewhere["video"]["room"] = json!(format!("{}-room-{}", Uuid::new_v4().simple(), Uuid::new_v4().simple()));
     let unsigned_elsewhere = format!("{}.{}", parts[0], b64(&elsewhere.to_string()));
     refused(
-        guest_from(t, "203.0.113.31", "/meet/breakout", json!({"pass": format!("{unsigned_elsewhere}.{}", sign(&unsigned_elsewhere, "a-secret-only-livekit-and-ferrum-know")), "room": 1})).await,
+        guest_from(
+            t,
+            "203.0.113.31",
+            "/meet/breakout",
+            json!({"pass": format!("{unsigned_elsewhere}.{}", sign(&unsigned_elsewhere, "a-secret-only-livekit-and-ferrum-know")), "room": 1}),
+        )
+        .await,
         "not found",
     );
 

@@ -13,13 +13,26 @@ pub(super) async fn holiday_calendars(t: &T, users: &HashMap<String, Ctx>) {
     let mine = |who: &Ctx, entry: Uuid| {
         let who = who.clone();
         async move {
-            t.scalar::<i64>(&format!("select count(*) from e_calendar where tenant_id = $1 and owner = '{}' and holiday_calendar = '{entry}' and ($2::uuid is null or true)", who.email.to_lowercase()), None).await
+            t.scalar::<i64>(
+                &format!(
+                    "select count(*) from e_calendar where tenant_id = $1 and owner = '{}' and holiday_calendar = '{entry}' and ($2::uuid is null or true)",
+                    who.email.to_lowercase()
+                ),
+                None,
+            )
+            .await
         }
     };
 
     // a_manager_adds_a_holiday_calendar_and_a_member_cannot
     let entry = uid(&Value::Object(
-        k.insert(mgr, "HolidayCalendar", obj(json!({"region": "Utopia", "address": "webcal://holidays.example.invalid/utopia.ics", "publisher": "The Utopian Office"}))).await.unwrap(),
+        k.insert(
+            mgr,
+            "HolidayCalendar",
+            obj(json!({"region": "Utopia", "address": "webcal://holidays.example.invalid/utopia.ics", "publisher": "The Utopian Office"})),
+        )
+        .await
+        .unwrap(),
     ));
     let stored = k.get(mgr, "HolidayCalendar", entry, false).await.unwrap();
     assert_eq!(stored["address"], json!("https://holidays.example.invalid/utopia.ics"), "webcal:// is read as https://");
@@ -29,7 +42,9 @@ pub(super) async fn holiday_calendars(t: &T, users: &HashMap<String, Ctx>) {
     assert!(k.get(alice, "HolidayCalendar", entry, false).await.is_ok(), "any member reads the list");
 
     // an_address_with_a_password_or_without_https_is_refused
-    for (i, bad) in ["https://user:pw@h.example.invalid/x.ics", "http://h.example.invalid/x.ics", "ftp://h.example.invalid/x.ics", "not an address"].iter().enumerate() {
+    for (i, bad) in
+        ["https://user:pw@h.example.invalid/x.ics", "http://h.example.invalid/x.ics", "ftp://h.example.invalid/x.ics", "not an address"].iter().enumerate()
+    {
         refused(k.insert(mgr, "HolidayCalendar", obj(json!({"region": format!("Bad {i}"), "address": bad}))).await, "invalid");
     }
     refused(k.insert(mgr, "HolidayCalendar", obj(json!({"region": "Utopia", "address": "https://other.example.invalid/x.ics"}))).await, "conflict");
@@ -42,17 +57,30 @@ pub(super) async fn holiday_calendars(t: &T, users: &HashMap<String, Ctx>) {
     assert_eq!(mine(alice, entry).await, 1);
     let waiting: String = t.scalar("select fetch_result from e_calendar where tenant_id = $1 and id = $2", Some(cal)).await;
     assert_eq!(waiting, "Waiting for its first fetch");
-    assert_eq!(t.scalar::<i64>("select count(*) from e_calendar_event where tenant_id = $1 and calendar = $2", Some(cal)).await, 0, "no days before the first fetch");
+    assert_eq!(
+        t.scalar::<i64>("select count(*) from e_calendar_event where tenant_id = $1 and calendar = $2", Some(cal)).await,
+        0,
+        "no days before the first fetch"
+    );
     let listed = t.ok(alice, "GET", "/calendar/calendars", &[], Value::Null).await;
     let row = listed["calendars"].as_array().unwrap().iter().find(|c| c["id"] == json!(cal.to_string())).unwrap().clone();
     assert_eq!((row["subscription"]["label"].clone(), row["subscription"]["holiday"].clone()), (json!("holidays.example.invalid"), json!(entry.to_string())));
     assert!(!listed.to_string().contains("utopia.ics"), "the address is not shown again: {listed}");
-    assert_eq!(t.secret("Calendar", cal, "feed_url").await.as_deref(), Some("https://holidays.example.invalid/utopia.ics"), "kept in the person's own secret field");
+    assert_eq!(
+        t.secret("Calendar", cal, "feed_url").await.as_deref(),
+        Some("https://holidays.example.invalid/utopia.ics"),
+        "kept in the person's own secret field"
+    );
     // Upkeep tries it (the address does not exist: the failure is the subscription's own status, and nothing else stops).
     t.maintenance(&FakeImap::default()).await;
     let after: (String, i32) = {
         let mut tx = k.db.tenant_tx(t.tenant).await.unwrap();
-        let row = sqlx::query_as("select coalesce(fetch_result, ''), coalesce(fetch_failures, 0) from e_calendar where tenant_id = $1 and id = $2").bind(t.tenant).bind(cal).fetch_one(&mut *tx).await.unwrap();
+        let row = sqlx::query_as("select coalesce(fetch_result, ''), coalesce(fetch_failures, 0) from e_calendar where tenant_id = $1 and id = $2")
+            .bind(t.tenant)
+            .bind(cal)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
         row
     };
@@ -86,6 +114,7 @@ pub(super) async fn holiday_calendars(t: &T, users: &HashMap<String, Ctx>) {
 
     // removing_the_entry_keeps_peoples_subscriptions
     k.delete(mgr, "HolidayCalendar", entry, None).await.unwrap();
-    let kept: i64 = t.scalar("select count(*) from e_calendar where tenant_id = $1 and id = $2 and is_subscription and holiday_calendar is null", Some(cal)).await;
+    let kept: i64 =
+        t.scalar("select count(*) from e_calendar where tenant_id = $1 and id = $2 and is_subscription and holiday_calendar is null", Some(cal)).await;
     assert_eq!(kept, 1, "the subscription stays, no longer tied to the entry");
 }

@@ -6,8 +6,8 @@
 //! a transaction, and no stronger grant is put in anyone's pass.
 
 use crate::meet::{self, room_name};
-use crate::{breakouts, lobby};
 use crate::util::{self, s};
+use crate::{breakouts, lobby};
 use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -99,7 +99,8 @@ pub struct MeetingHook;
 #[async_trait]
 impl DocHook for MeetingHook {
     async fn action(&self, hc: &mut HookCtx<'_>, name: &str, doc: &Doc, params: &Value) -> Result<Option<Value>> {
-        if !matches!(name, "mute" | "remove" | "end" | "set_recording" | "set_lobby" | "admit" | "refuse" | "open_breakouts" | "close_breakouts" | "broadcast") {
+        if !matches!(name, "mute" | "remove" | "end" | "set_recording" | "set_lobby" | "admit" | "refuse" | "open_breakouts" | "close_breakouts" | "broadcast")
+        {
             return Ok(None);
         }
         let kind = s(doc, "meeting_kind").unwrap_or_default().to_string();
@@ -119,11 +120,8 @@ impl DocHook for MeetingHook {
             return Ok(Some(json!({"recording_by": by})));
         }
         if name == "set_lobby" {
-            let mode = params
-                .get("mode")
-                .and_then(Value::as_str)
-                .filter(|m| matches!(*m, "Off" | "Guests"))
-                .ok_or_else(|| Error::field("mode", "Off or Guests"))?;
+            let mode =
+                params.get("mode").and_then(Value::as_str).filter(|m| matches!(*m, "Off" | "Guests")).ok_or_else(|| Error::field("mode", "Off or Guests"))?;
             hc.kernel.update_tx(&util::sys(hc.ctx), hc.tx, "Meeting", meeting, util::obj(json!({"lobby": mode})), None).await?;
             return Ok(Some(json!({"lobby": mode})));
         }

@@ -23,9 +23,13 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use uuid::Uuid;
 
+#[path = "comms_it/headers.rs"]
 mod headers;
+#[path = "comms_it/holidays.rs"]
 mod holidays;
+#[path = "comms_it/meet_rooms.rs"]
 mod meet_rooms;
+#[path = "comms_it/tasks.rs"]
 mod tasks;
 
 const PASSWORD: &str = "Correct-Horse-9";

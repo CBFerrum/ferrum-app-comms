@@ -36,7 +36,15 @@ async fn on(tx: &mut Tx, tenant: Uuid, room: &str) -> Result<bool> {
 /// What a guest meets at the waiting room, after their link was proven (`kind` and `id` name the meeting, `name` is
 /// how they will be shown): none when the pass may be signed now (the room is off and no knock is held, or this
 /// knock was admitted and this is its one collection); else the answer to give instead of a pass.
-pub(crate) async fn gate(k: &Kernel, req: &SiteRequest, body: &Map<String, Value>, kind: &str, id: Uuid, title: &str, name: &str) -> Result<Option<SiteResponse>> {
+pub(crate) async fn gate(
+    k: &Kernel,
+    req: &SiteRequest,
+    body: &Map<String, Value>,
+    kind: &str,
+    id: Uuid,
+    title: &str,
+    name: &str,
+) -> Result<Option<SiteResponse>> {
     let tenant = req.tenant;
     let room = room_name(tenant, kind, id);
     let gone = || Error::NotFound("This link no longer works. Ask the person who invited you for a new one.".into());
@@ -85,7 +93,8 @@ pub(crate) async fn gate(k: &Kernel, req: &SiteRequest, body: &Map<String, Value
         return Ok(None);
     }
     tx.commit().await?;
-    k.rate_limit(&format!("comms.knock|{tenant}|{}", req.client_ip), Duration::from_secs(60), KNOCKS_PER_MINUTE, "too many knocks; try again in a minute").await?;
+    k.rate_limit(&format!("comms.knock|{tenant}|{}", req.client_ip), Duration::from_secs(60), KNOCKS_PER_MINUTE, "too many knocks; try again in a minute")
+        .await?;
     let secret = util::new_token();
     let knock = Uuid::new_v4();
     let mut tx = k.db.tenant_tx(tenant).await?;
@@ -164,7 +173,11 @@ pub(crate) async fn decide(tx: &mut Tx, tenant: Uuid, room: &str, knock: &str, a
 /// Knocks older than a day go (a guest's typed name is kept no longer), for upkeep.
 pub(crate) async fn purge(k: &Kernel, tenant: Uuid) -> Result<u64> {
     let mut tx = k.db.tenant_tx(tenant).await?;
-    let n = sqlx::query("delete from comms_meeting_knock where tenant_id = $1 and created_at < now() - interval '1 day'").bind(tenant).execute(&mut *tx).await?.rows_affected();
+    let n = sqlx::query("delete from comms_meeting_knock where tenant_id = $1 and created_at < now() - interval '1 day'")
+        .bind(tenant)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
     tx.commit().await?;
     Ok(n)
 }

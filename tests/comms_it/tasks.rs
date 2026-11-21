@@ -19,12 +19,19 @@ pub(super) async fn calendar_tasks(t: &T, admin: &Ctx, users: &HashMap<String, C
         async move { op(k, &who, "create", json!({"values": values}), &key).await }
     };
     let count = |like: &'static str| async move {
-        t.scalar::<i64>(&format!("select count(*) from e_calendar_task where tenant_id = $1 and subject like '{like}' and ($2::uuid is null or true)"), None).await
+        t.scalar::<i64>(&format!("select count(*) from e_calendar_task where tenant_id = $1 and subject like '{like}' and ($2::uuid is null or true)"), None)
+            .await
     };
     let now = chrono::Utc::now();
 
     // a_person_makes_completes_reopens_and_deletes_a_task
-    let made = create(alice, json!({"subject": "Ring the printer", "notes": "before noon", "due_at": iso(now + chrono::Duration::days(2)), "owner": "bob@acme.test"}), "task-1").await.unwrap();
+    let made = create(
+        alice,
+        json!({"subject": "Ring the printer", "notes": "before noon", "due_at": iso(now + chrono::Duration::days(2)), "owner": "bob@acme.test"}),
+        "task-1",
+    )
+    .await
+    .unwrap();
     let id = uid(&made.result);
     let stored = k.get(alice, "CalendarTask", id, false).await.unwrap();
     assert_eq!((stored["owner"].clone(), stored["status"].clone()), (json!("alice@acme.test"), json!("Open")), "the owner is the caller, whatever was sent");
@@ -55,22 +62,34 @@ pub(super) async fn calendar_tasks(t: &T, admin: &Ctx, users: &HashMap<String, C
             .await
             .unwrap(),
     ));
-    let linked = create(alice, json!({"subject": "Prepare for the visit", "reference_entity": "CalendarEvent", "reference_id": event.to_string()}), "linked").await.unwrap();
+    let linked = create(alice, json!({"subject": "Prepare for the visit", "reference_entity": "CalendarEvent", "reference_id": event.to_string()}), "linked")
+        .await
+        .unwrap();
     assert_eq!(linked.result["reference_id"], json!(event.to_string()));
     refused(create(bob, json!({"subject": "Peek", "reference_entity": "CalendarEvent", "reference_id": event.to_string()}), "peek").await, "invalid");
-    refused(create(alice, json!({"subject": "Lost", "reference_entity": "CalendarEvent", "reference_id": Uuid::new_v4().to_string()}), "lost").await, "invalid");
+    refused(
+        create(alice, json!({"subject": "Lost", "reference_entity": "CalendarEvent", "reference_id": Uuid::new_v4().to_string()}), "lost").await,
+        "invalid",
+    );
     refused(create(alice, json!({"subject": "Half", "reference_entity": "CalendarEvent"}), "half").await, "invalid");
     refused(create(alice, json!({"subject": "Nowhere", "reference_entity": "NoSuchThing", "reference_id": event.to_string()}), "nowhere").await, "invalid");
 
     // a_due_task_reminds_once: run upkeep twice, and twice at once
-    let due = create(alice, json!({"subject": "Pay the courier", "due_at": iso(now + chrono::Duration::minutes(20)), "remind_minutes_before": 60}), "due").await.unwrap();
+    let due = create(alice, json!({"subject": "Pay the courier", "due_at": iso(now + chrono::Duration::minutes(20)), "remind_minutes_before": 60}), "due")
+        .await
+        .unwrap();
     let due_id = uid(&due.result);
     let imap = FakeImap::default();
     t.maintenance(&imap).await;
     t.maintenance(&imap).await;
     tokio::join!(t.maintenance(&imap), t.maintenance(&imap));
     assert_eq!(t.notifications(alice, "Task due: Pay the courier").await, 1, "one notification for one due time");
-    let kind: String = t.scalar("select reference_entity from notification where tenant_id = $1 and title = 'Task due: Pay the courier' and ($2::uuid is null or true) limit 1", None).await;
+    let kind: String = t
+        .scalar(
+            "select reference_entity from notification where tenant_id = $1 and title = 'Task due: Pay the courier' and ($2::uuid is null or true) limit 1",
+            None,
+        )
+        .await;
     assert_eq!(kind, "CalendarTask");
     assert_eq!(t.notifications(bob, "Task due: %").await, 0, "only the owner is told");
 
@@ -80,7 +99,13 @@ pub(super) async fn calendar_tasks(t: &T, admin: &Ctx, users: &HashMap<String, C
     assert_eq!(t.notifications(alice, "Task due: Pay the courier").await, 2);
 
     // a_done_task_does_not_remind
-    let finished = create(alice, json!({"subject": "Already finished", "due_at": iso(now + chrono::Duration::minutes(10)), "remind_minutes_before": 30, "status": "Done"}), "finished").await.unwrap();
+    let finished = create(
+        alice,
+        json!({"subject": "Already finished", "due_at": iso(now + chrono::Duration::minutes(10)), "remind_minutes_before": 30, "status": "Done"}),
+        "finished",
+    )
+    .await
+    .unwrap();
     let _ = finished;
     t.maintenance(&imap).await;
     assert_eq!(t.notifications(alice, "Task due: Already finished").await, 0);

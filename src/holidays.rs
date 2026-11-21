@@ -18,10 +18,13 @@ impl DocHook for HolidayHook {
     /// `https://`): an entry whose address is refused is not saved.
     async fn before_validate(&self, _hc: &mut HookCtx<'_>, doc: &mut Doc) -> Result<()> {
         if let Some(address) = s(doc, "address").map(str::to_string) {
-            doc.insert("address".into(), json!(subscribe::address(&address, false).map_err(|e| match e {
-                Error::Validation(f) => Error::field("address", f.first().map_or("an address people can subscribe to".to_string(), |f| f.message.clone())),
-                other => other,
-            })?));
+            doc.insert(
+                "address".into(),
+                json!(subscribe::address(&address, false).map_err(|e| match e {
+                    Error::Validation(f) => Error::field("address", f.first().map_or("an address people can subscribe to".to_string(), |f| f.message.clone())),
+                    other => other,
+                })?),
+            );
         }
         if let Some(region) = s(doc, "region").map(|r| r.trim().to_string()) {
             doc.insert("region".into(), json!(region));
@@ -38,12 +41,13 @@ impl DocHook for HolidayHook {
         hc.ctx.require("CalendarEvent", Action::Create)?;
         let entry = util::doc_id(doc)?;
         let me = hc.ctx.email.to_lowercase();
-        let existing: Option<(Uuid, String)> = sqlx::query_as("select id, calendar_name from e_calendar where tenant_id = $1 and owner = $2 and holiday_calendar = $3 limit 1")
-            .bind(hc.ctx.tenant)
-            .bind(&me)
-            .bind(entry)
-            .fetch_optional(&mut **hc.tx)
-            .await?;
+        let existing: Option<(Uuid, String)> =
+            sqlx::query_as("select id, calendar_name from e_calendar where tenant_id = $1 and owner = $2 and holiday_calendar = $3 limit 1")
+                .bind(hc.ctx.tenant)
+                .bind(&me)
+                .bind(entry)
+                .fetch_optional(&mut **hc.tx)
+                .await?;
         if let Some((id, name)) = existing {
             return Ok(Some(json!({"entity": "Calendar", "id": id, "name": name})));
         }

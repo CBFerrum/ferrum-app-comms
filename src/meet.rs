@@ -189,7 +189,8 @@ async fn join(k: &Kernel, ctx: &Ctx, server: &Server, kind: &str, id: Uuid) -> R
     let (meeting, recording_by) = crate::hosts::ensure_meeting(k, ctx.tenant, kind, id).await?;
     let lobby: Option<Option<String>> = {
         let mut tx = k.db.tenant_tx(ctx.tenant).await?;
-        let mode = sqlx::query_scalar("select lobby from e_meeting where tenant_id = $1 and id = $2").bind(ctx.tenant).bind(meeting).fetch_optional(&mut *tx).await?;
+        let mode =
+            sqlx::query_scalar("select lobby from e_meeting where tenant_id = $1 and id = $2").bind(ctx.tenant).bind(meeting).fetch_optional(&mut *tx).await?;
         tx.commit().await?;
         mode
     };

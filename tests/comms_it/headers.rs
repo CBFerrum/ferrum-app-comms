@@ -56,7 +56,22 @@ pub(super) async fn mail_headers(t: &T, users: &HashMap<String, Ctx>, smtp: &Smt
         refused(make(k, alice, bad, &format!("nl-{i}")).await, "invalid");
     }
     // an_unlisted_name_is_refused_naming_it, in any case, and the platform's own can never be given
-    for name in ["From", "To", "Cc", "Bcc", "Date", "Message-ID", "DKIM-Signature", "Return-Path", "Subject", "Content-Type", "Received", "Feedback-ID", "X-Custom", "from"] {
+    for name in [
+        "From",
+        "To",
+        "Cc",
+        "Bcc",
+        "Date",
+        "Message-ID",
+        "DKIM-Signature",
+        "Return-Path",
+        "Subject",
+        "Content-Type",
+        "Received",
+        "Feedback-ID",
+        "X-Custom",
+        "from",
+    ] {
         let r = make(k, alice, json!({ name: "x@acme.test" }), &format!("name-{name}")).await;
         match r {
             Err(Error::Validation(f)) => assert!(f.iter().any(|e| e.message.contains(&format!("'{name}'"))), "{name}: {f:?}"),
@@ -71,13 +86,29 @@ pub(super) async fn mail_headers(t: &T, users: &HashMap<String, Ctx>, smtp: &Smt
     refused(make(k, alice, json!("List-Id: x"), "not-object").await, "invalid");
     refused(make(k, alice, json!({"list-id": "a", "List-Id": "b"}), "twice").await, "invalid");
     // a List-Unsubscribe is a real address: <https://…> with a host name, or <mailto:…>
-    for (i, bad) in ["http://shop.example.com/u", "<http://shop.example.com/u>", "<https://10.0.0.1/u>", "<https://localhost/u>", "<https://u:p@shop.example.com/u>", "<https://shop.example.com:8443/u>", "<javascript:alert(1)>", "<mailto:not an address>", "<https://shop.example.com/u>,", "<https://shop.example.com/u> junk", "", "<https://a.example.com/>, <https://b.example.com/>, <https://c.example.com/>, <https://d.example.com/>, <https://e.example.com/>"]
-        .into_iter()
-        .enumerate()
+    for (i, bad) in [
+        "http://shop.example.com/u",
+        "<http://shop.example.com/u>",
+        "<https://10.0.0.1/u>",
+        "<https://localhost/u>",
+        "<https://u:p@shop.example.com/u>",
+        "<https://shop.example.com:8443/u>",
+        "<javascript:alert(1)>",
+        "<mailto:not an address>",
+        "<https://shop.example.com/u>,",
+        "<https://shop.example.com/u> junk",
+        "",
+        "<https://a.example.com/>, <https://b.example.com/>, <https://c.example.com/>, <https://d.example.com/>, <https://e.example.com/>",
+    ]
+    .into_iter()
+    .enumerate()
     {
         refused(make(k, alice, json!({"List-Unsubscribe": bad}), &format!("lu-{i}")).await, "invalid");
     }
-    refused(make(k, alice, json!({"List-Unsubscribe": "<mailto:u@shop.example.com>", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"}), "post-mailto").await, "invalid");
+    refused(
+        make(k, alice, json!({"List-Unsubscribe": "<mailto:u@shop.example.com>", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"}), "post-mailto").await,
+        "invalid",
+    );
     refused(make(k, alice, json!({"List-Unsubscribe-Post": "List-Unsubscribe=One-Click"}), "post-alone").await, "invalid");
     refused(make(k, alice, json!({"List-Unsubscribe": "<https://shop.example.com/u>", "List-Unsubscribe-Post": "yes"}), "post-bad").await, "invalid");
     // only those who may create a communication
@@ -109,7 +140,10 @@ pub(super) async fn mail_importance(t: &T, users: &HashMap<String, Ctx>, smtp: &
     assert_eq!((header(&high, "Importance").as_deref(), header(&high, "X-Priority").as_deref()), (Some("high"), Some("1")));
     assert_eq!(header(&high, "Disposition-Notification-To").as_deref(), Some("<sales@acme.test>"), "the receipt names the sender's own address");
     let low = arrived("pri-low");
-    assert_eq!((header(&low, "Importance").as_deref(), header(&low, "X-Priority").as_deref(), header(&low, "Disposition-Notification-To")), (Some("low"), Some("5"), None));
+    assert_eq!(
+        (header(&low, "Importance").as_deref(), header(&low, "X-Priority").as_deref(), header(&low, "Disposition-Notification-To")),
+        (Some("low"), Some("5"), None)
+    );
     // mail_without_either_is_unchanged
     for key in ["pri-normal", "pri-none"] {
         let raw = arrived(key);
@@ -148,7 +182,9 @@ pub(super) async fn mail_headers_as_the_system(t: &T) {
         let key: &'static str = Box::leak(format!("sys-{i}").into_boxed_str());
         refused(make(bad, key).await, "invalid");
     }
-    let ok = make(json!({"list-unsubscribe": "<https://shop.example.com/u/1>", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"}), "sys-ok").await.expect("the platform's own pair passes the same checks");
+    let ok = make(json!({"list-unsubscribe": "<https://shop.example.com/u/1>", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"}), "sys-ok")
+        .await
+        .expect("the platform's own pair passes the same checks");
     let stored = k.get(&sys, "Communication", uid(&ok.result), true).await.unwrap();
     assert_eq!(stored["headers"]["List-Unsubscribe"], json!("<https://shop.example.com/u/1>"));
 }
