@@ -70,6 +70,8 @@ pub struct Account {
     pub mapping: Option<Map<String, Value>>,
     pub last_uid: i64,
     pub uid_validity: i64,
+    /// Mail the provider marked as spam is kept as spam here (`X-Spam-Flag`, `X-Spam-Status`).
+    pub trust_spam_mark: bool,
 }
 
 impl Account {
@@ -126,6 +128,7 @@ pub async fn load(k: &Kernel, tx: &mut Tx, tenant: Uuid, account: Uuid) -> Resul
         mapping: d.get("append_to_mapping").and_then(Value::as_object).cloned().filter(|m| !m.is_empty()),
         last_uid: int(&d, "last_uid"),
         uid_validity: int(&d, "uid_validity"),
+        trust_spam_mark: b(&d, "trust_spam_mark"),
     }))
 }
 

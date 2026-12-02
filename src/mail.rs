@@ -722,6 +722,20 @@ impl DocHook for CommunicationHook {
     }
 
     async fn action(&self, hc: &mut HookCtx<'_>, name: &str, doc: &Doc, _params: &Value) -> Result<Option<Value>> {
+        if matches!(name, "report_spam" | "not_spam") {
+            // The gate holds the caller to the right to write this message; the flag is the engine's to set.
+            let comm = util::doc_id(doc)?;
+            if s(doc, "direction") != Some("Received") {
+                return Err(Error::invalid("only received mail is reported as spam or not"));
+            }
+            let spam = name == "report_spam";
+            hc.kernel.set_values_tx(&util::sys(hc.ctx), hc.tx, "Communication", comm, util::obj(json!({"spam": spam}))).await?;
+            return Ok(Some(if spam {
+                json!({"id": comm, "spam": true, "sender": s(doc, "sender")})
+            } else {
+                json!({"id": comm, "spam": false, "note": "Apps that take mail for this address were not given this message. Forward it or file it by hand."})
+            }));
+        }
         if name != "retry" {
             return Ok(None);
         }
@@ -734,7 +748,8 @@ impl DocHook for CommunicationHook {
         for (k, v) in [("status", json!("Queued")), ("attempts", json!(0)), ("next_attempt_at", Value::Null), ("error", Value::Null)] {
             values.insert(k.into(), v);
         }
-        hc.kernel.set_values_tx(hc.ctx, hc.tx, "Communication", comm, values.clone()).await?;
+        // As the route did: the caller's right to retry was checked by the gate, and the status fields are the engine's.
+        hc.kernel.set_values_tx(&util::elevated(hc.ctx), hc.tx, "Communication", comm, values.clone()).await?;
         let mut queued = doc.clone();
         queued.extend(values);
         let payload =
@@ -1273,6 +1288,8 @@ pub async fn list(k: &Kernel, ctx: &Ctx, q: &Map<String, Value>) -> Result<Value
             qb.push(format!(" and c.{f} = ")).push_bind(v.to_string());
         }
     }
+    // Spam is kept, never dropped: it is left out unless asked for (`spam=1`: only spam).
+    qb.push(if get("spam") == Some("1") { " and coalesce(c.spam, false)" } else { " and not coalesce(c.spam, false)" });
     if let Some(a) = get("email_account") {
         let a: Uuid = a.parse().map_err(|_| Error::field("email_account", "must be an id"))?;
         qb.push(" and c.email_account = ").push_bind(a);
