@@ -2,7 +2,6 @@
 //! with the meeting server's stand-in (`Egress`) answering and recording what Comms sends it.
 
 use super::*;
-use base64::Engine as _;
 use ferrum_kernel::capability::{Invocation, Receipt};
 
 fn b64(v: &str) -> String {
