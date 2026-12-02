@@ -59,11 +59,8 @@ pub(super) async fn chat_routes(t: &T, users: &HashMap<String, Ctx>) {
     assert_eq!(quiet.result["notify_level"], json!("Nothing"));
     refused(op(k, bob, "comms.chat_channel.set_notify", json!({"id": private, "params": {"level": "Loud"}}), "vol-2").await, "invalid");
     assert_eq!(
-        t.scalar::<i64>(
-            &format!("select count(*) from e_chat_channel__members where tenant_id = $1 and parent_id = $2 and notify_level = 'Nothing'"),
-            Some(private)
-        )
-        .await,
+        t.scalar::<i64>("select count(*) from e_chat_channel__members where tenant_id = $1 and parent_id = $2 and notify_level = 'Nothing'", Some(private))
+            .await,
         1,
         "bob's alone"
     );
