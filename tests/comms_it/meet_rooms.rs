@@ -55,8 +55,8 @@ pub(super) async fn meet_lobby(t: &T, users: &HashMap<String, Ctx>) {
     k.update(alice, "Meeting", meeting, obj(json!({"lobby": "Guests"})), None).await.ok();
     assert_eq!(
         t.scalar::<Option<String>>("select lobby from e_meeting where tenant_id = $1 and id = $2", Some(meeting)).await.unwrap_or_default(),
-        "",
-        "a plain edit does not set it"
+        "Off",
+        "a plain edit does not set it (the column keeps its default)"
     );
     for (who, key) in [(bob, "bob-lobby"), (dave, "dave-lobby")] {
         refused(control(k, who, "set_lobby", meeting, json!({"mode": "Guests"}), key).await, "forbidden");
