@@ -111,28 +111,48 @@ impl DocHook for ChannelHook {
         }
     }
 
-    /// Post a Message (`comms.chat_channel.post`): what Chat's post route does for a text, for a member's agent.
+    /// The channel's operations (`packages/comms/entities/chat.yaml`): Post a Message, and what Chat's other routes do to
+    /// a channel (settings, people, joining, leaving, the read marker, how loud it is). The routes invoke these.
     async fn action(&self, hc: &mut HookCtx<'_>, name: &str, doc: &Doc, params: &Value) -> Result<Option<Value>> {
-        if name != "post" {
-            return Ok(None);
-        }
         let channel = util::doc_id(doc)?;
-        let c = readable_channel(hc.tx, hc.ctx, channel).await?;
-        let text = body_text(params.as_object().unwrap_or(&Map::new()))?;
-        if text.trim().is_empty() {
-            return Err(Error::field("body", "write a message"));
-        }
-        let parent = id(params.as_object().unwrap_or(&Map::new()), "parent");
-        let root = may_post(hc.tx, hc.ctx, &c, parent).await?;
-        let mentioned = mentioned(hc.tx, hc.ctx.tenant, &c, &text, None, &hc.ctx.email).await?;
-        let message = deliver(hc.kernel, hc.tx, hc.ctx, &c, None, &text, root, mentioned, json!([])).await?;
-        let posted: String =
-            sqlx::query_scalar(sqlx::AssertSqlSafe(format!("select {} from e_chat_message where tenant_id = $1 and id = $2", iso("posted_at"))))
-                .bind(hc.ctx.tenant)
-                .bind(message)
-                .fetch_one(&mut **hc.tx)
-                .await?;
-        Ok(Some(json!({"id": message, "channel": channel, "posted_at": posted})))
+        let out = match name {
+            "post" => {
+                let c = readable_channel(hc.tx, hc.ctx, channel).await?;
+                let text = body_text(params.as_object().unwrap_or(&Map::new()))?;
+                let parent = id(params.as_object().unwrap_or(&Map::new()), "parent");
+                let root = may_post(hc.tx, hc.ctx, &c, parent).await?;
+                let mentioned = mentioned(hc.tx, hc.ctx.tenant, &c, &text, params.get("mentions"), &hc.ctx.email).await?;
+                let attachments = util::check_files(hc.kernel, hc.tx, hc.ctx, params.get("attachments")).await?;
+                let message = deliver(hc.kernel, hc.tx, hc.ctx, &c, None, &text, root, mentioned, attachments).await?;
+                let posted: String =
+                    sqlx::query_scalar(sqlx::AssertSqlSafe(format!("select {} from e_chat_message where tenant_id = $1 and id = $2", iso("posted_at"))))
+                        .bind(hc.ctx.tenant)
+                        .bind(message)
+                        .fetch_one(&mut **hc.tx)
+                        .await?;
+                json!({"id": message, "channel": channel, "posted_at": posted})
+            }
+            "update_settings" => {
+                update_channel(hc.kernel, hc.tx, hc.ctx, channel, params).await?;
+                json!({"id": channel})
+            }
+            "change_members" => {
+                change_members(hc.kernel, hc.tx, hc.ctx, channel, params).await?;
+                json!({"id": channel})
+            }
+            "join" => {
+                join(hc.kernel, hc.tx, hc.ctx, channel).await?;
+                json!({"id": channel})
+            }
+            "leave" => {
+                leave(hc.kernel, hc.tx, hc.ctx, channel).await?;
+                json!({"left": channel})
+            }
+            "mark_read" => mark_read(hc.tx, hc.ctx, channel, params).await?,
+            "set_notify" => set_notify(hc.tx, hc.ctx, channel, params).await?,
+            _ => return Ok(None),
+        };
+        Ok(Some(out))
     }
 
     async fn after_save(&self, hc: &mut HookCtx<'_>, doc: &Doc, old: Option<&Doc>) -> Result<()> {
@@ -438,10 +458,19 @@ impl DocHook for MessageHook {
     /// React, Remove Reaction, Pin and Unpin (`packages/comms/entities/chat.yaml`): the kernel holds the message's
     /// row lock, so two reactions at once are applied one after the other and both kept.
     async fn action(&self, hc: &mut HookCtx<'_>, name: &str, doc: &Doc, params: &Value) -> Result<Option<Value>> {
-        if !matches!(name, "react" | "unreact" | "pin" | "unpin") {
-            return Ok(None);
-        }
         let message = util::doc_id(doc)?;
+        match name {
+            "react" | "unreact" | "pin" | "unpin" => {}
+            "edit" => {
+                edit(hc.kernel, hc.tx, hc.ctx, message, params).await?;
+                return Ok(Some(json!({"id": message})));
+            }
+            "retract" => {
+                delete(hc.kernel, hc.tx, hc.ctx, message).await?;
+                return Ok(Some(json!({"id": message, "deleted": true})));
+            }
+            _ => return Ok(None),
+        }
         let (_, c) = readable_message(hc.tx, hc.ctx, message).await?;
         let me = hc.ctx.email.to_lowercase();
         if c.role(&me).is_none() {
@@ -766,8 +795,9 @@ fn named_conflict(e: Error, name: &str) -> Error {
     }
 }
 
-/// `POST /chat/channels` `{name, type: Public|Private, topic?, members?: [emails]}`.
-async fn create_channel(k: &Kernel, ctx: &Ctx, body: Map<String, Value>) -> Result<Value> {
+/// `POST /chat/channels` `{name, type: Public|Private, topic?, members?: [emails]}`: the channel's own create, as the
+/// caller, who is its owner.
+async fn create_channel(k: &Kernel, ctx: &Ctx, req: &SiteRequest, body: Map<String, Value>) -> Result<Value> {
     let name = body.get("name").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()).ok_or_else(|| Error::field("name", "is required"))?;
     let kind = body.get("type").and_then(Value::as_str).unwrap_or("Public");
     if !matches!(kind, "Public" | "Private") {
@@ -777,10 +807,14 @@ async fn create_channel(k: &Kernel, ctx: &Ctx, body: Map<String, Value>) -> Resu
     let others: Vec<String> = emails(body.get("members")).into_iter().filter(|e| *e != me).collect();
     let mut members = vec![json!({"member": me, "role": "Owner"})];
     members.extend(others.iter().map(|e| json!({"member": e, "role": "Member"})));
-    let doc = util::obj(json!({"channel_name": name, "channel_type": kind, "topic": body.get("topic"), "members": members}));
+    let values = json!({"channel_name": name, "channel_type": kind, "topic": body.get("topic"), "members": members});
+    let made = util::operate(k, ctx, req, "comms.chat_channel.create", json!({"values": values})).await.map_err(|e| named_conflict(e, name))?;
+    read_channel(k, ctx, util::doc_id(&util::obj(made.result))?).await
+}
+
+/// One channel as the caller sees it (a read, in a transaction of its own).
+async fn read_channel(k: &Kernel, ctx: &Ctx, channel: Uuid) -> Result<Value> {
     let mut tx = k.db.tenant_tx(ctx.tenant).await?;
-    let saved = k.insert_tx(&util::elevated(ctx), &mut tx, "ChatChannel", doc).await.map_err(|e| named_conflict(e, name))?;
-    let channel = util::doc_id(&saved)?;
     let out = channel_json(&mut tx, ctx, channel).await?;
     tx.commit().await?;
     Ok(out)
@@ -838,8 +872,8 @@ async fn typing(k: &Kernel, ctx: &Ctx, channel: Uuid, body: Map<String, Value>) 
     Ok(())
 }
 
-/// `POST /chat/direct` `{user: email}`: the conversation with that person, created on first use.
-async fn direct(k: &Kernel, ctx: &Ctx, body: Map<String, Value>) -> Result<Value> {
+/// `POST /chat/direct` `{user: email}`: the conversation with that person, made by the channel's own create on first use.
+async fn direct(k: &Kernel, ctx: &Ctx, req: &SiteRequest, body: Map<String, Value>) -> Result<Value> {
     let me = ctx.email.to_lowercase();
     let other = body
         .get("user")
@@ -863,14 +897,10 @@ async fn direct(k: &Kernel, ctx: &Ctx, body: Map<String, Value>) -> Result<Value
             tx.commit().await?;
             return Ok(out);
         }
-        let doc = util::obj(json!({"channel_type": "Direct", "members": [{"member": me, "role": "Member"}, {"member": other, "role": "Member"}]}));
-        match k.insert_tx(&util::elevated(ctx), &mut tx, "ChatChannel", doc).await {
-            Ok(saved) => {
-                let channel = util::doc_id(&saved)?;
-                let out = channel_json(&mut tx, ctx, channel).await?;
-                tx.commit().await?;
-                return Ok(out);
-            }
+        tx.commit().await?;
+        let values = json!({"channel_type": "Direct", "members": [{"member": me, "role": "Member"}, {"member": other, "role": "Member"}]});
+        match util::operate(k, ctx, req, "comms.chat_channel.create", json!({"values": values})).await {
+            Ok(made) => return read_channel(k, ctx, util::doc_id(&util::obj(made.result))?).await,
             // Both people opened the conversation at the same moment: use the other one's.
             Err(Error::Conflict(_)) => continue,
             Err(e) => return Err(e),
@@ -908,30 +938,31 @@ fn owner_or_admin(c: &Channel, ctx: &Ctx) -> Result<()> {
     }
 }
 
-/// `PATCH /chat/channels/{id}` `{name?, topic?, archived?, type?: Public|Private, post_policy?: Members|Owners}` (owners).
-async fn update_channel(k: &Kernel, ctx: &Ctx, channel: Uuid, body: Map<String, Value>) -> Result<Value> {
-    let mut tx = k.db.tenant_tx(ctx.tenant).await?;
-    let c = readable_channel(&mut tx, ctx, channel).await?;
+/// `comms.chat_channel.update_settings` `{name?, topic?, archived?, type?: Public|Private, post_policy?: Members|Owners}`
+/// (owners). A parameter not given (or null) stays as it is; an empty topic clears it.
+async fn update_channel(k: &Kernel, tx: &mut Tx, ctx: &Ctx, channel: Uuid, body: &Value) -> Result<()> {
+    let c = readable_channel(tx, ctx, channel).await?;
     owner_or_admin(&c, ctx)?;
     if c.kind == "Direct" {
         return Err(Error::invalid("direct conversations have no name, topic or archive"));
     }
     let mut patch = Doc::new();
     for (from, to) in [("name", "channel_name"), ("topic", "topic"), ("archived", "archived"), ("type", "channel_type"), ("post_policy", "post_policy")] {
-        if let Some(v) = body.get(from) {
-            patch.insert(to.into(), v.clone());
+        match body.get(from) {
+            None | Some(Value::Null) => {}
+            Some(Value::String(t)) if from == "topic" && t.trim().is_empty() => {
+                patch.insert(to.into(), Value::Null);
+            }
+            Some(v) => {
+                patch.insert(to.into(), v.clone());
+            }
         }
     }
-    if body.get("type").is_some_and(|t| !matches!(t.as_str(), Some("Public" | "Private"))) {
-        return Err(Error::field("type", "must be Public or Private"));
-    }
     let name = body.get("name").and_then(Value::as_str).unwrap_or(&c.name).to_string();
-    k.update_tx(&util::elevated(ctx), &mut tx, "ChatChannel", channel, patch, None).await.map_err(|e| named_conflict(e, &name))?;
+    k.update_tx(&util::elevated(ctx), tx, "ChatChannel", channel, patch, None).await.map_err(|e| named_conflict(e, &name))?;
     // Everyone who may read it hears of it: members now, and the public channel's other readers on their next look.
-    push(&mut tx, ctx.tenant, &member_emails(&c), json!({"event": "channel_updated", "channel": channel})).await?;
-    let out = channel_json(&mut tx, ctx, channel).await?;
-    tx.commit().await?;
-    Ok(out)
+    push(tx, ctx.tenant, &member_emails(&c), json!({"event": "channel_updated", "channel": channel})).await?;
+    Ok(())
 }
 
 /// A channel always has an owner: when the last one went, the first member becomes one.
@@ -943,14 +974,13 @@ fn ensure_owner(rows: &mut [Value]) {
     }
 }
 
-/// `POST /chat/channels/{id}/members` `{add?: [emails], remove?: [emails], promote?: [emails],
+/// `comms.chat_channel.change_members` `{add?: [emails], remove?: [emails], promote?: [emails],
 /// demote?: [emails]}` (owners). People added start with nothing unread; promoting makes an owner,
 /// demoting a member; the last owner cannot be demoted.
-async fn change_members(k: &Kernel, ctx: &Ctx, channel: Uuid, body: Map<String, Value>) -> Result<Value> {
+async fn change_members(k: &Kernel, tx: &mut Tx, ctx: &Ctx, channel: Uuid, body: &Value) -> Result<()> {
     let (add, remove) = (emails(body.get("add")), emails(body.get("remove")));
     let (promote, demote) = (emails(body.get("promote")), emails(body.get("demote")));
-    let mut tx = k.db.tenant_tx(ctx.tenant).await?;
-    let c = readable_channel(&mut tx, ctx, channel).await?;
+    let c = readable_channel(tx, ctx, channel).await?;
     owner_or_admin(&c, ctx)?;
     if c.kind == "Direct" {
         return Err(Error::invalid("direct conversations keep their people"));
@@ -967,7 +997,7 @@ async fn change_members(k: &Kernel, ctx: &Ctx, channel: Uuid, body: Map<String, 
         return Err(Error::invalid("a channel needs an owner: make someone else an owner first"));
     }
     let joined = util::ts(util::now());
-    set_members(k, ctx, &mut tx, channel, |rows| {
+    set_members(k, ctx, tx, channel, |rows| {
         rows.retain(|r| !r.get("member").and_then(Value::as_str).is_some_and(|m| removed.iter().any(|x| x == m)));
         rows.extend(added.iter().map(|e| json!({"member": e, "role": "Member", "last_read_at": joined})));
         for r in rows.iter_mut().filter_map(Value::as_object_mut) {
@@ -981,19 +1011,16 @@ async fn change_members(k: &Kernel, ctx: &Ctx, channel: Uuid, body: Map<String, 
         ensure_owner(rows);
     })
     .await?;
-    push(&mut tx, ctx.tenant, &added, json!({"event": "added", "channel": channel})).await?;
-    push(&mut tx, ctx.tenant, &removed, json!({"event": "removed", "channel": channel})).await?;
+    push(tx, ctx.tenant, &added, json!({"event": "added", "channel": channel})).await?;
+    push(tx, ctx.tenant, &removed, json!({"event": "removed", "channel": channel})).await?;
     let others: Vec<String> = member_emails(&c).into_iter().filter(|m| !added.contains(m) && !removed.contains(m)).collect();
-    push(&mut tx, ctx.tenant, &others, json!({"event": "channel_updated", "channel": channel})).await?;
-    let out = channel_json(&mut tx, ctx, channel).await?;
-    tx.commit().await?;
-    Ok(out)
+    push(tx, ctx.tenant, &others, json!({"event": "channel_updated", "channel": channel})).await?;
+    Ok(())
 }
 
-/// `POST /chat/channels/{id}/join` (public channels).
-async fn join(k: &Kernel, ctx: &Ctx, channel: Uuid) -> Result<Value> {
-    let mut tx = k.db.tenant_tx(ctx.tenant).await?;
-    let c = readable_channel(&mut tx, ctx, channel).await?;
+/// `comms.chat_channel.join` (public channels).
+async fn join(k: &Kernel, tx: &mut Tx, ctx: &Ctx, channel: Uuid) -> Result<()> {
+    let c = readable_channel(tx, ctx, channel).await?;
     if c.kind != "Public" {
         return Err(Error::NotFound("Chat Channel".into()));
     }
@@ -1005,18 +1032,15 @@ async fn join(k: &Kernel, ctx: &Ctx, channel: Uuid) -> Result<Value> {
         let first = c.members.is_empty();
         // Joining starts from now: the channel's history is there to read, not a count of unread.
         let joined = util::ts(util::now());
-        set_members(k, ctx, &mut tx, channel, |rows| rows.push(json!({"member": me, "role": if first { "Owner" } else { "Member" }, "last_read_at": joined})))
+        set_members(k, ctx, tx, channel, |rows| rows.push(json!({"member": me, "role": if first { "Owner" } else { "Member" }, "last_read_at": joined})))
             .await?;
     }
-    let out = channel_json(&mut tx, ctx, channel).await?;
-    tx.commit().await?;
-    Ok(out)
+    Ok(())
 }
 
-/// `POST /chat/channels/{id}/leave`; the last owner hands ownership to the next member.
-async fn leave(k: &Kernel, ctx: &Ctx, channel: Uuid) -> Result<Value> {
-    let mut tx = k.db.tenant_tx(ctx.tenant).await?;
-    let c = readable_channel(&mut tx, ctx, channel).await?;
+/// `comms.chat_channel.leave`; the last owner hands ownership to the next member.
+async fn leave(k: &Kernel, tx: &mut Tx, ctx: &Ctx, channel: Uuid) -> Result<()> {
+    let c = readable_channel(tx, ctx, channel).await?;
     if c.kind == "Direct" {
         return Err(Error::invalid("direct conversations keep their people"));
     }
@@ -1024,16 +1048,15 @@ async fn leave(k: &Kernel, ctx: &Ctx, channel: Uuid) -> Result<Value> {
         return Err(Error::invalid("you are not a member of this channel"));
     }
     let me = ctx.email.to_lowercase();
-    set_members(k, ctx, &mut tx, channel, |rows| {
+    set_members(k, ctx, tx, channel, |rows| {
         rows.retain(|r| r.get("member").and_then(Value::as_str) != Some(me.as_str()));
         ensure_owner(rows);
     })
     .await?;
     let others: Vec<String> = member_emails(&c).into_iter().filter(|m| *m != me).collect();
-    push(&mut tx, ctx.tenant, &others, json!({"event": "channel_updated", "channel": channel})).await?;
-    push(&mut tx, ctx.tenant, std::slice::from_ref(&me), json!({"event": "removed", "channel": channel})).await?;
-    tx.commit().await?;
-    Ok(json!({"left": channel}))
+    push(tx, ctx.tenant, &others, json!({"event": "channel_updated", "channel": channel})).await?;
+    push(tx, ctx.tenant, std::slice::from_ref(&me), json!({"event": "removed", "channel": channel})).await?;
+    Ok(())
 }
 
 // ───────────────────────────── messages ─────────────────────────────
@@ -1183,20 +1206,13 @@ async fn thread_people(tx: &mut Tx, tenant: Uuid, root: Uuid) -> Result<Vec<Stri
     .await?)
 }
 
-/// `POST /chat/channels/{id}/messages` `{body, parent?, mentions?: [emails], attachments?}`.
-async fn post(k: &Kernel, ctx: &Ctx, channel: Uuid, body: Map<String, Value>) -> Result<Value> {
-    let text = body_text(&body)?;
-    let mut tx = k.db.tenant_tx(ctx.tenant).await?;
-    let c = readable_channel(&mut tx, ctx, channel).await?;
-    let parent: Option<Uuid> =
-        body.get("parent").and_then(Value::as_str).map(|p| p.parse()).transpose().map_err(|_| Error::field("parent", "must be a message id"))?;
-    let root = may_post(&mut tx, ctx, &c, parent).await?;
-    let mentioned = mentioned(&mut tx, ctx.tenant, &c, &text, body.get("mentions"), &ctx.email).await?;
-    let attachments = util::check_files(k, &mut tx, ctx, body.get("attachments")).await?;
-    let message = deliver(k, &mut tx, ctx, &c, None, &text, root, mentioned, attachments).await?;
-    let out = message_json(&mut tx, ctx.tenant, message).await?;
-    tx.commit().await?;
-    Ok(out)
+/// The list of files an action's `attachments` rows name, as the route's callers give them: `[{id}]` (what else a row
+/// carries, a file's name or size, is the screen's own and is dropped).
+fn attachment_rows(v: Option<&Value>) -> Value {
+    match v {
+        Some(Value::Array(a)) => Value::Array(a.iter().filter_map(|x| x.get("id").cloned()).map(|i| json!({"id": i})).collect()),
+        _ => Value::Null,
+    }
 }
 
 /// What a member's post must pass, by the route or the operation: a member of a channel that is not archived, a
@@ -1349,11 +1365,10 @@ async fn pins(k: &Kernel, ctx: &Ctx, channel: Uuid) -> Result<Value> {
     Ok(json!({"messages": rows}))
 }
 
-/// `PATCH /chat/messages/{id}` `{body}`: the sender only.
-async fn edit(k: &Kernel, ctx: &Ctx, message: Uuid, body: Map<String, Value>) -> Result<Value> {
-    let text = body_text(&body)?;
-    let mut tx = k.db.tenant_tx(ctx.tenant).await?;
-    let (doc, c) = readable_message(&mut tx, ctx, message).await?;
+/// `comms.chat_message.edit` `{body}`: the sender only.
+async fn edit(k: &Kernel, tx: &mut Tx, ctx: &Ctx, message: Uuid, body: &Value) -> Result<()> {
+    let text = body_text(body.as_object().unwrap_or(&Map::new()))?;
+    let (doc, c) = readable_message(tx, ctx, message).await?;
     if !s(&doc, "sender").is_some_and(|m| m.eq_ignore_ascii_case(&ctx.email)) {
         return Err(Error::Forbidden("you can only edit your own messages".into()));
     }
@@ -1361,35 +1376,30 @@ async fn edit(k: &Kernel, ctx: &Ctx, message: Uuid, body: Map<String, Value>) ->
         return Err(Error::invalid("this message was deleted"));
     }
     let patch = util::obj(json!({"body": text, "edited_at": util::ts(util::now())}));
-    k.update_tx(&util::elevated(ctx), &mut tx, "ChatMessage", message, patch, None).await?;
-    push(&mut tx, ctx.tenant, &member_emails(&c), json!({"event": "edited", "channel": c.id, "message": message})).await?;
-    let out = message_json(&mut tx, ctx.tenant, message).await?;
-    tx.commit().await?;
-    Ok(out)
+    k.update_tx(&util::elevated(ctx), tx, "ChatMessage", message, patch, None).await?;
+    push(tx, ctx.tenant, &member_emails(&c), json!({"event": "edited", "channel": c.id, "message": message})).await?;
+    Ok(())
 }
 
-/// `DELETE /chat/messages/{id}`: the sender, a channel owner or a chat administrator. The text
+/// `comms.chat_message.retract`: the sender, a channel owner or a chat administrator. The text
 /// and attachments are erased; the message stays as "deleted" so threads keep their shape.
-async fn delete(k: &Kernel, ctx: &Ctx, message: Uuid) -> Result<Value> {
-    let mut tx = k.db.tenant_tx(ctx.tenant).await?;
-    let (doc, c) = readable_message(&mut tx, ctx, message).await?;
+async fn delete(k: &Kernel, tx: &mut Tx, ctx: &Ctx, message: Uuid) -> Result<()> {
+    let (doc, c) = readable_message(tx, ctx, message).await?;
     let own = s(&doc, "sender").is_some_and(|m| m.eq_ignore_ascii_case(&ctx.email));
     if !own && c.role(&ctx.email) != Some("Owner") && !ctx.has_role("Chat Admin") {
         return Err(Error::Forbidden("you can only delete your own messages".into()));
     }
     let patch = util::obj(json!({"deleted": true, "body": "", "attachments": [], "mentions": [], "reactions": null, "pinned_at": null, "previews": null}));
-    k.update_tx(&util::elevated(ctx), &mut tx, "ChatMessage", message, patch, None).await?;
-    push(&mut tx, ctx.tenant, &member_emails(&c), json!({"event": "deleted", "channel": c.id, "message": message})).await?;
-    tx.commit().await?;
-    Ok(json!({"id": message, "deleted": true}))
+    k.update_tx(&util::elevated(ctx), tx, "ChatMessage", message, patch, None).await?;
+    push(tx, ctx.tenant, &member_emails(&c), json!({"event": "deleted", "channel": c.id, "message": message})).await?;
+    Ok(())
 }
 
-/// `POST /chat/channels/{id}/read` `{at?}`: moves my read marker forward (never back); with
-/// `{unread_from: message}` it moves back to just before that message, so it and what follows are
+/// `comms.chat_channel.mark_read` `{at?, unread_from?}`: moves my read marker forward (never back); with
+/// `unread_from: message` it moves back to just before that message, so it and what follows are
 /// unread again.
-async fn mark_read(k: &Kernel, ctx: &Ctx, channel: Uuid, body: Map<String, Value>) -> Result<Value> {
-    let mut tx = k.db.tenant_tx(ctx.tenant).await?;
-    readable_channel(&mut tx, ctx, channel).await?;
+async fn mark_read(tx: &mut Tx, ctx: &Ctx, channel: Uuid, body: &Value) -> Result<Value> {
+    readable_channel(tx, ctx, channel).await?;
     let me = ctx.email.to_lowercase();
     let unread_from: Option<Uuid> =
         body.get("unread_from").and_then(Value::as_str).map(|m| m.parse()).transpose().map_err(|_| Error::field("unread_from", "must be a message id"))?;
@@ -1399,7 +1409,7 @@ async fn mark_read(k: &Kernel, ctx: &Ctx, channel: Uuid, body: Map<String, Value
                 .bind(ctx.tenant)
                 .bind(message)
                 .bind(channel)
-                .fetch_optional(&mut *tx)
+                .fetch_optional(&mut **tx)
                 .await?;
             let before = posted.ok_or_else(|| Error::NotFound("Chat Message".into()))? - chrono::Duration::milliseconds(1);
             ("least(coalesce(last_read_at, 'infinity'::timestamptz), $4)", before)
@@ -1420,42 +1430,42 @@ async fn mark_read(k: &Kernel, ctx: &Ctx, channel: Uuid, body: Map<String, Value
     .bind(channel)
     .bind(&me)
     .bind(at)
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&mut **tx)
     .await?;
     let read = read.ok_or_else(|| Error::invalid("you are not a member of this channel"))?;
-    push(&mut tx, ctx.tenant, &[me], json!({"event": "read", "channel": channel, "last_read_at": read})).await?;
-    tx.commit().await?;
+    push(tx, ctx.tenant, &[me], json!({"event": "read", "channel": channel, "last_read_at": read})).await?;
     Ok(json!({"channel": channel, "last_read_at": read}))
 }
 
-/// `POST /chat/read-all`: everything I am in is read up to now.
-async fn mark_all_read(k: &Kernel, ctx: &Ctx) -> Result<Value> {
+/// `POST /chat/read-all`: everything I am in is read up to now, each channel by its own `mark_read`.
+async fn mark_all_read(k: &Kernel, ctx: &Ctx, req: &SiteRequest) -> Result<Value> {
     let me = ctx.email.to_lowercase();
     let mut tx = k.db.tenant_tx(ctx.tenant).await?;
-    let n = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "update {MEMBERS} set last_read_at = now(), updated_at = now() where tenant_id = $1 and member = $2 and (last_read_at is null or last_read_at < now())"
+    let channels: Vec<Uuid> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "select parent_id from {MEMBERS} where tenant_id = $1 and member = $2 and (last_read_at is null or last_read_at < now())"
     )))
     .bind(ctx.tenant)
     .bind(&me)
-    .execute(&mut *tx)
-    .await?
-    .rows_affected();
-    push(&mut tx, ctx.tenant, &[me], json!({"event": "read"})).await?;
+    .fetch_all(&mut *tx)
+    .await?;
     tx.commit().await?;
-    Ok(json!({"channels": n}))
+    let key = util::route_key(req);
+    for c in &channels {
+        util::operate_keyed(k, ctx, "comms.chat_channel.mark_read", json!({"id": c, "params": {}}), format!("{key}.{c}")).await?;
+    }
+    Ok(json!({"channels": channels.len()}))
 }
 
-/// `PUT /chat/channels/{id}/notify` `{level: All|Mentions|Nothing|null}`: how loud the channel is
+/// `comms.chat_channel.set_notify` `{level: All|Mentions|Nothing|null}`: how loud the channel is
 /// for me (null: what its kind suggests, everything for a direct message, mentions for a channel).
-async fn set_notify(k: &Kernel, ctx: &Ctx, channel: Uuid, body: Map<String, Value>) -> Result<Value> {
+async fn set_notify(tx: &mut Tx, ctx: &Ctx, channel: Uuid, body: &Value) -> Result<Value> {
     let level = match body.get("level") {
         Some(Value::String(l)) if ["All", "Mentions", "Nothing"].contains(&l.as_str()) => Some(l.clone()),
         None | Some(Value::Null) => None,
         _ => return Err(Error::field("level", "must be All, Mentions, Nothing or null")),
     };
     let me = ctx.email.to_lowercase();
-    let mut tx = k.db.tenant_tx(ctx.tenant).await?;
-    readable_channel(&mut tx, ctx, channel).await?;
+    readable_channel(tx, ctx, channel).await?;
     let n = sqlx::query(sqlx::AssertSqlSafe(format!(
         "update {MEMBERS} set notify_level = $4, updated_at = now() where tenant_id = $1 and parent_id = $2 and member = $3"
     )))
@@ -1463,14 +1473,13 @@ async fn set_notify(k: &Kernel, ctx: &Ctx, channel: Uuid, body: Map<String, Valu
     .bind(channel)
     .bind(&me)
     .bind(&level)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?
     .rows_affected();
     if n == 0 {
         return Err(Error::invalid("you are not a member of this channel"));
     }
-    push(&mut tx, ctx.tenant, &[me], json!({"event": "channel_updated", "channel": channel})).await?;
-    tx.commit().await?;
+    push(tx, ctx.tenant, &[me], json!({"event": "channel_updated", "channel": channel})).await?;
     Ok(json!({"channel": channel, "notify_level": level}))
 }
 
@@ -1533,10 +1542,20 @@ fn uuid(seg: &str) -> Result<Uuid> {
 /// Routes `/chat/...`.
 pub async fn handle(k: &Kernel, ctx: &Ctx, req: &SiteRequest, path: &[&str]) -> Result<SiteResponse> {
     let body = || util::body_json(req);
+    // What a route writes, a declared operation does (`comms.chat_channel.*`, `comms.chat_message.*`): the route runs it as
+    // the caller under the screen's key and answers with what the caller now sees.
+    let on_channel = |c: &str, action: &'static str, params: Value| {
+        let (c, action) = (c.to_string(), action);
+        async move {
+            let channel = uuid(&c)?;
+            let done = util::operate(k, ctx, req, &format!("comms.chat_channel.{action}"), json!({"id": channel, "params": params})).await?;
+            Ok::<_, Error>((channel, done))
+        }
+    };
     let out = match (req.method.as_str(), path) {
         ("GET", ["channels"]) => list_channels(k, ctx, util::param(req, "include") == Some("public")).await?,
-        ("POST", ["channels"]) => return Ok(util::created(create_channel(k, ctx, body()?).await?)),
-        ("POST", ["direct"]) => direct(k, ctx, body()?).await?,
+        ("POST", ["channels"]) => return Ok(util::created(create_channel(k, ctx, req, body()?).await?)),
+        ("POST", ["direct"]) => direct(k, ctx, req, body()?).await?,
         ("GET", ["status"]) => my_status(k, ctx).await?,
         ("GET", ["direct"]) => find_direct(k, ctx, util::param(req, "members").unwrap_or_default()).await?,
         ("POST", ["channels", c, "typing"]) => {
@@ -1550,19 +1569,71 @@ pub async fn handle(k: &Kernel, ctx: &Ctx, req: &SiteRequest, path: &[&str]) -> 
             tx.commit().await?;
             out
         }
-        ("PATCH", ["channels", c]) => update_channel(k, ctx, uuid(c)?, body()?).await?,
-        ("POST", ["channels", c, "members"]) => change_members(k, ctx, uuid(c)?, body()?).await?,
-        ("POST", ["channels", c, "join"]) => join(k, ctx, uuid(c)?).await?,
-        ("POST", ["channels", c, "leave"]) => leave(k, ctx, uuid(c)?).await?,
+        ("PATCH", ["channels", c]) => {
+            let given = body()?;
+            let params: Map<String, Value> =
+                ["name", "topic", "archived", "type", "post_policy"].iter().filter_map(|f| given.get(*f).map(|v| (f.to_string(), v.clone()))).collect();
+            let (channel, _) = on_channel(c, "update_settings", Value::Object(params)).await?;
+            read_channel(k, ctx, channel).await?
+        }
+        ("POST", ["channels", c, "members"]) => {
+            let given = body()?;
+            let params: Map<String, Value> =
+                ["add", "remove", "promote", "demote"].iter().filter_map(|f| given.get(*f).map(|v| (f.to_string(), Value::from(emails(Some(v)))))).collect();
+            let (channel, _) = on_channel(c, "change_members", Value::Object(params)).await?;
+            read_channel(k, ctx, channel).await?
+        }
+        ("POST", ["channels", c, "join"]) => {
+            let (channel, _) = on_channel(c, "join", json!({})).await?;
+            read_channel(k, ctx, channel).await?
+        }
+        ("POST", ["channels", c, "leave"]) => on_channel(c, "leave", json!({})).await?.1.result,
         ("GET", ["channels", c, "messages"]) => list_messages(k, ctx, uuid(c)?, req).await?,
         ("GET", ["channels", c, "pins"]) => pins(k, ctx, uuid(c)?).await?,
-        ("POST", ["channels", c, "messages"]) => return Ok(util::created(post(k, ctx, uuid(c)?, body()?).await?)),
-        ("POST", ["channels", c, "read"]) => mark_read(k, ctx, uuid(c)?, body()?).await?,
-        ("PUT", ["channels", c, "notify"]) => set_notify(k, ctx, uuid(c)?, body()?).await?,
-        ("POST", ["read-all"]) => mark_all_read(k, ctx).await?,
+        ("POST", ["channels", c, "messages"]) => {
+            let given = body()?;
+            let mut params = Map::new();
+            params.insert("body".into(), given.get("body").cloned().unwrap_or(Value::Null));
+            for f in ["parent", "mentions"] {
+                if let Some(v) = given.get(f) {
+                    params.insert(f.into(), if f == "mentions" { Value::from(emails(Some(v))) } else { v.clone() });
+                }
+            }
+            if given.get("attachments").is_some() {
+                params.insert("attachments".into(), attachment_rows(given.get("attachments")));
+            }
+            let (_, done) = on_channel(c, "post", Value::Object(params)).await?;
+            // A repeat under the same key answers the channel, not the message: it was posted once, then.
+            if done.repeated {
+                return Ok(util::ok(json!({"repeated": true})));
+            }
+            let mut tx = k.db.tenant_tx(ctx.tenant).await?;
+            let out = message_json(&mut tx, ctx.tenant, util::doc_id(&util::obj(done.result))?).await?;
+            tx.commit().await?;
+            return Ok(util::created(out));
+        }
+        ("POST", ["channels", c, "read"]) => {
+            let given = body()?;
+            let params: Map<String, Value> = ["at", "unread_from"].iter().filter_map(|f| given.get(*f).map(|v| (f.to_string(), v.clone()))).collect();
+            on_channel(c, "mark_read", Value::Object(params)).await?.1.result
+        }
+        ("PUT", ["channels", c, "notify"]) => on_channel(c, "set_notify", json!({"level": body()?.get("level")})).await?.1.result,
+        ("POST", ["read-all"]) => mark_all_read(k, ctx, req).await?,
         ("GET", ["messages", m]) => get_message(k, ctx, uuid(m)?).await?,
-        ("PATCH", ["messages", m]) => edit(k, ctx, uuid(m)?, body()?).await?,
-        ("DELETE", ["messages", m]) => delete(k, ctx, uuid(m)?).await?,
+        ("PATCH", ["messages", m]) => {
+            let message = uuid(m)?;
+            let text = body()?.get("body").cloned().unwrap_or(Value::Null);
+            util::operate(k, ctx, req, "comms.chat_message.edit", json!({"id": message, "params": {"body": text}})).await?;
+            let mut tx = k.db.tenant_tx(ctx.tenant).await?;
+            let out = message_json(&mut tx, ctx.tenant, message).await?;
+            tx.commit().await?;
+            out
+        }
+        ("DELETE", ["messages", m]) => {
+            let message = uuid(m)?;
+            util::operate(k, ctx, req, "comms.chat_message.retract", json!({"id": message, "params": {}})).await?;
+            json!({"id": message, "deleted": true})
+        }
         ("GET", ["search"]) => search(k, ctx, req).await?,
         _ => return Err(Error::NotFound("chat endpoint".into())),
     };

@@ -206,7 +206,7 @@ function ChannelList({
 
   const readAll = async () => {
     try {
-      await api.post(`${CHAT}/read-all`, {});
+      await api.post(`${CHAT}/read-all`, {}, { idempotencyKey: newKey() });
       void qc.invalidateQueries({ queryKey: keys.channels });
       toast(tr("Everything is marked as read"));
     } catch (e) {
@@ -428,7 +428,7 @@ function Conversation({ id, summary }: { id: string; summary?: ChannelSummary })
     if (!member || !!target || !latest || !atBottom || !visible || kept.current || !waiting) return;
     const t = setTimeout(() => {
       void api
-        .post(`${CHAT}/channels/${id}/read`, {})
+        .post(`${CHAT}/channels/${id}/read`, {}, { idempotencyKey: newKey() })
         .then(() => qc.invalidateQueries({ queryKey: keys.channels }))
         .catch(() => undefined);
     }, 500);
@@ -438,7 +438,7 @@ function Conversation({ id, summary }: { id: string; summary?: ChannelSummary })
   const markUnread = async (m: Message) => {
     kept.current = true;
     try {
-      await api.post(`${CHAT}/channels/${id}/read`, { unread_from: m.id });
+      await api.post(`${CHAT}/channels/${id}/read`, { unread_from: m.id }, { idempotencyKey: newKey() });
       setDivider(m.id);
       void qc.invalidateQueries({ queryKey: keys.channels });
       toast(tr("Marked as unread from that message"));
@@ -450,7 +450,7 @@ function Conversation({ id, summary }: { id: string; summary?: ChannelSummary })
 
   const join = async () => {
     try {
-      await api.post(`${CHAT}/channels/${id}/join`, {});
+      await api.post(`${CHAT}/channels/${id}/join`, {}, { idempotencyKey: newKey() });
       void qc.invalidateQueries({ queryKey: ["chat"] });
     } catch (e) {
       toast(errorMessage(e), "error");
@@ -762,7 +762,7 @@ function MessageRow({
   const remove = async () => {
     if (!(await confirmDialog({ title: tr("Delete this message?"), message: tr("Its text and attachments are erased for everyone."), confirmLabel: tr("Delete"), danger: true }))) return;
     try {
-      await api.del(`${CHAT}/messages/${m.id}`);
+      await api.del(`${CHAT}/messages/${m.id}`, { idempotencyKey: newKey() });
       refreshMessages(qc);
     } catch (e) {
       toast(errorMessage(e), "error");
@@ -1008,7 +1008,7 @@ function EditBox({ m, onDone }: { m: Message; onDone: () => void }) {
     setBusy(true);
     setFailed(null);
     try {
-      await api.patch(`${CHAT}/messages/${m.id}`, { body });
+      await api.patch(`${CHAT}/messages/${m.id}`, { body }, { idempotencyKey: newKey() });
       refreshMessages(qc);
       onDone();
     } catch (e) {
@@ -1146,7 +1146,7 @@ function NewChannel({ onClose }: { onClose: () => void }) {
     setBusy(true);
     setFailed(null);
     try {
-      const c = await api.post<Channel>(`${CHAT}/channels`, { name: name.trim(), type, topic: topic.trim() || undefined, members });
+      const c = await api.post<Channel>(`${CHAT}/channels`, { name: name.trim(), type, topic: topic.trim() || undefined, members }, { idempotencyKey: newKey() });
       void qc.invalidateQueries({ queryKey: keys.channels });
       onClose();
       navigate(`${base}/${c.id}`);

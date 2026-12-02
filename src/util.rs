@@ -374,6 +374,21 @@ pub fn header<'a>(req: &'a SiteRequest, key: &str) -> Option<&'a str> {
     req.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).and_then(|(_, v)| v.as_str())
 }
 
+/// The key a screen sent for what it is asking (`idempotency-key`), else one for this request alone.
+pub fn route_key(req: &SiteRequest) -> String {
+    header(req, "idempotency-key").map(str::trim).filter(|v| !v.is_empty()).map_or_else(|| Uuid::new_v4().to_string(), str::to_string)
+}
+
+/// A route whose work is a declared operation (parity: one path for people and agents): it runs it through the gate as the
+/// caller, under the caller's key, and answers with the receipt. The route itself writes nothing.
+pub async fn operate(k: &Kernel, ctx: &Ctx, req: &SiteRequest, capability: &str, input: Value) -> Result<ferrum_kernel::capability::Receipt> {
+    operate_keyed(k, ctx, capability, input, route_key(req)).await
+}
+
+pub async fn operate_keyed(k: &Kernel, ctx: &Ctx, capability: &str, input: Value, key: String) -> Result<ferrum_kernel::capability::Receipt> {
+    k.invoke(ctx, ferrum_kernel::capability::Invocation::new(capability, input).key(key)).await
+}
+
 pub fn ok(v: Value) -> SiteResponse {
     SiteResponse::json(200, &v)
 }

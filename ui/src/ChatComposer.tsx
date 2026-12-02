@@ -94,7 +94,7 @@ export function Composer({
     setBusy(true);
     setFailed(null);
     try {
-      await api.post(`${CHAT}/channels/${channel}/messages`, { body: text, parent, mentions: mentionsIn(text), attachments: ready.map((f) => ({ id: f.stored!.id })) });
+      await api.post(`${CHAT}/channels/${channel}/messages`, { body: text, parent, mentions: mentionsIn(text), attachments: ready.map((f) => ({ id: f.stored!.id })) }, { idempotencyKey: newKey() });
       setBody("");
       setFiles([]);
       writeDraft(key, "");
