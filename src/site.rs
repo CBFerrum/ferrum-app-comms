@@ -5,7 +5,7 @@
 use crate::util::{self, created, ok};
 use crate::{calendar, chat, dav, dns, hosted, inbound, mail, mailadmin, meet, webmail};
 use async_trait::async_trait;
-use ferrum_kernel::{Access, Action, Ctx, Error, Kernel, Result, Site, SiteRequest, SiteResponse};
+use ferrum_kernel::{Ctx, Error, Kernel, Result, Site, SiteRequest, SiteResponse};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -94,31 +94,17 @@ async fn app(k: &Kernel, ctx: &Ctx, req: &SiteRequest, path: &[&str]) -> Result<
         ("POST", ["domain", "senders"]) => created(mailadmin::add_sender(k, ctx, &body()?).await?),
         ("DELETE", ["domain", "senders", who]) => ok(mailadmin::remove_sender(k, ctx, who).await?),
         ("GET", ["accounts"]) => ok(mail::accounts(k, ctx).await?),
-        ("POST", ["send"]) => created(mail::send(k, ctx, body()?).await?),
+        ("POST", ["send"]) => created(mail::send(k, ctx, req, body()?).await?),
         ("POST", ["templates", "preview"]) => ok(mail::preview(k, ctx, body()?).await?),
         ("GET", ["communications"]) => ok(mail::list(k, ctx, &req.query).await?),
         ("GET", ["communications", c]) => ok(mail::detail(k, ctx, uuid(c)?).await?),
         ("POST", ["communications", c, "seen"]) => ok(mail::mark_seen(k, ctx, uuid(c)?, body()?).await?),
-        ("POST", ["communications", c, "retry"]) => ok(retry(k, ctx, uuid(c)?).await?),
+        ("POST", ["communications", c, "retry"]) => {
+            ok(util::operate(k, ctx, req, "comms.communication.retry", json!({"id": uuid(c)?, "params": {}})).await?.result)
+        }
         ("GET", ["attachments", a]) => return download(k, ctx, uuid(a)?).await,
         _ => return Err(Error::NotFound("endpoint".into())),
     })
-}
-
-/// `POST /communications/{id}/retry`: its author (or a manager) queues a failed email again.
-async fn retry(k: &Kernel, ctx: &Ctx, comm: Uuid) -> Result<Value> {
-    let mut tx = k.db.tenant_tx(ctx.tenant).await?;
-    let author: Option<Option<Uuid>> = sqlx::query_scalar("select created_by from e_communication where tenant_id = $1 and id = $2")
-        .bind(ctx.tenant)
-        .bind(comm)
-        .fetch_optional(&mut *tx)
-        .await?;
-    tx.commit().await?;
-    let manager = ctx.perms.access("Communication", Action::Write) == Access::All;
-    match author {
-        Some(a) if manager || a == Some(ctx.user) => k.run_action(&util::elevated(ctx), "Communication", comm, "retry", json!({})).await,
-        _ => Err(Error::NotFound("Communication".into())),
-    }
 }
 
 /// `GET /attachments/{id}`: a stored file (`/api/files`) for whoever may see the message it

@@ -16,7 +16,7 @@ use crate::util::{self, File, id, int, s};
 use async_trait::async_trait;
 use ferrum_kernel::outbox::Event;
 use ferrum_kernel::retention::Purpose;
-use ferrum_kernel::{Access, Action, Ctx, Doc, DocHook, Error, EventSink, FieldError, HookCtx, Kernel, Result, Tx, notify};
+use ferrum_kernel::{Access, Action, Ctx, Doc, DocHook, Error, EventSink, FieldError, HookCtx, Kernel, Result, SiteRequest, Tx, notify};
 use lettre::Message;
 use lettre::message::header::{ContentType, HeaderName, HeaderValue};
 use lettre::message::{Attachment, Mailbox, MultiPart, SinglePart};
@@ -1191,7 +1191,7 @@ pub async fn preview(k: &Kernel, ctx: &Ctx, body: Map<String, Value>) -> Result<
 
 /// `POST /send`: logs a communication on a record the caller can read; outgoing email is queued
 /// and sent right after the request. `template` fills a missing subject/content.
-pub async fn send(k: &Kernel, ctx: &Ctx, body: Map<String, Value>) -> Result<Value> {
+pub async fn send(k: &Kernel, ctx: &Ctx, req: &SiteRequest, body: Map<String, Value>) -> Result<Value> {
     ctx.require("Communication", Action::Create)?;
     let mut subject = body.get("subject").and_then(Value::as_str).map(str::to_string).filter(|v| !v.trim().is_empty());
     let mut content = body.get("content").and_then(Value::as_str).map(str::to_string).filter(|v| !v.trim().is_empty());
@@ -1220,7 +1220,9 @@ pub async fn send(k: &Kernel, ctx: &Ctx, body: Map<String, Value>) -> Result<Val
             doc.insert(f.into(), v.clone());
         }
     }
-    Ok(present(ctx, k.insert(ctx, "Communication", doc).await?, true))
+    // The communication's own create, as the caller: the route writes nothing itself.
+    let made = util::operate(k, ctx, req, "comms.communication.create", json!({"values": doc})).await?;
+    Ok(present(ctx, util::obj(made.result), true))
 }
 
 /// A communication for display: HTML sanitized, Bcc only for its author and managers.
