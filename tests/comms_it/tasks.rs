@@ -25,18 +25,13 @@ pub(super) async fn calendar_tasks(t: &T, admin: &Ctx, users: &HashMap<String, C
     let now = chrono::Utc::now();
 
     // a_person_makes_completes_reopens_and_deletes_a_task
-    let made = create(
-        alice,
-        json!({"subject": "Ring the printer", "notes": "before noon", "due_at": iso(now + chrono::Duration::days(2)), "owner": "bob@acme.test"}),
-        "task-1",
-    )
-    .await
-    .unwrap();
+    let first = json!({"subject": "Ring the printer", "notes": "before noon", "due_at": iso(now + chrono::Duration::days(2)), "owner": "bob@acme.test"});
+    let made = create(alice, first.clone(), "task-1").await.unwrap();
     let id = uid(&made.result);
     let stored = k.get(alice, "CalendarTask", id, false).await.unwrap();
     assert_eq!((stored["owner"].clone(), stored["status"].clone()), (json!("alice@acme.test"), json!("Open")), "the owner is the caller, whatever was sent");
     assert!(stored["ical_uid"].as_str().is_some_and(|u| u.ends_with("@ferrum")));
-    assert!(create(alice, json!({"subject": "Ring the printer", "notes": "before noon"}), "task-1").await.unwrap().repeated);
+    assert!(create(alice, first, "task-1").await.unwrap().repeated, "the same input under the same key is a repeat");
     let done = op(k, alice, "update", json!({"id": id, "values": {"status": "Done"}}), "task-done").await.unwrap();
     assert!(done.result["completed_at"].is_string(), "{:?}", done.result);
     let reopened = op(k, alice, "update", json!({"id": id, "values": {"status": "Open"}}), "task-reopen").await.unwrap();
