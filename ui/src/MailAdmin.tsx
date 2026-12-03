@@ -29,7 +29,7 @@ import {
   Textarea,
 } from "@ferrum/kit/primitives";
 import { confirmDialog, toast } from "@ferrum/kit";
-import { api, docPath, errorMessage, formatDateTime, isolate, t as tr } from "@ferrum/client";
+import { api, docPath, errorMessage, formatDateTime, isolate, t as tr, newKey } from "@ferrum/client";
 import { Failure } from "./States";
 import { sizeLabel, useMailSession } from "./lib/mail";
 
@@ -305,7 +305,7 @@ function Senders() {
     if (!value.trim()) return;
     setBusy(true);
     try {
-      const r = await api.post<{ sender: string }>(`${DOMAIN}/senders`, { sender: value, kind });
+      const r = await api.post<{ sender: string }>(`${DOMAIN}/senders`, { sender: value, kind }, { idempotencyKey: newKey() });
       toast(kind === "block" ? tr("Mail from {sender} goes to Spam for everyone from now on.", { sender: r.sender }) : tr("Mail from {sender} stays out of Spam for everyone from now on.", { sender: r.sender }));
       setValue("");
       void qc.invalidateQueries({ queryKey: ["mail", "admin", "senders"] });
@@ -317,7 +317,7 @@ function Senders() {
   };
   const remove = async (s: Sender) => {
     try {
-      await api.del(`${DOMAIN}/senders/${encodeURIComponent(s.sender)}`);
+      await api.del(`${DOMAIN}/senders/${encodeURIComponent(s.sender)}`, { idempotencyKey: newKey() });
       void qc.invalidateQueries({ queryKey: ["mail", "admin", "senders"] });
     } catch (e) {
       toast(errorMessage(e), "error");

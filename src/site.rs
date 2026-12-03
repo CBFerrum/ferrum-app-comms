@@ -91,14 +91,19 @@ async fn app(k: &Kernel, ctx: &Ctx, req: &SiteRequest, path: &[&str]) -> Result<
         ("GET", ["domain", "spam"]) => ok(mailadmin::spam(k, ctx).await?),
         ("GET", ["domain", "retention"]) => ok(mailadmin::retention(k, ctx).await?),
         ("GET", ["domain", "senders"]) => ok(mailadmin::senders(k, ctx).await?),
-        ("POST", ["domain", "senders"]) => created(mailadmin::add_sender(k, ctx, &body()?).await?),
-        ("DELETE", ["domain", "senders", who]) => ok(mailadmin::remove_sender(k, ctx, who).await?),
+        ("POST", ["domain", "senders"]) => created(util::operate(k, ctx, req, "comms.comms_settings.add_sender", json!({"params": body()?})).await?.result),
+        ("DELETE", ["domain", "senders", who]) => {
+            ok(util::operate(k, ctx, req, "comms.comms_settings.remove_sender", json!({"params": {"who": who}})).await?.result)
+        }
         ("GET", ["accounts"]) => ok(mail::accounts(k, ctx).await?),
         ("POST", ["send"]) => created(mail::send(k, ctx, req, body()?).await?),
         ("POST", ["templates", "preview"]) => ok(mail::preview(k, ctx, body()?).await?),
         ("GET", ["communications"]) => ok(mail::list(k, ctx, &req.query).await?),
         ("GET", ["communications", c]) => ok(mail::detail(k, ctx, uuid(c)?).await?),
-        ("POST", ["communications", c, "seen"]) => ok(mail::mark_seen(k, ctx, uuid(c)?, body()?).await?),
+        ("POST", ["communications", c, "seen"]) => {
+            let seen = body()?.get("seen").and_then(Value::as_bool).unwrap_or(true);
+            ok(util::operate(k, ctx, req, "comms.communication.mark_seen", json!({"params": {"communication": uuid(c)?, "seen": seen}})).await?.result)
+        }
         ("POST", ["communications", c, "retry"]) => {
             ok(util::operate(k, ctx, req, "comms.communication.retry", json!({"id": uuid(c)?, "params": {}})).await?.result)
         }

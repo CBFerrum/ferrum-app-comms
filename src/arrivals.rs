@@ -708,9 +708,8 @@ pub(crate) async fn filing(k: &Kernel, ctx: &ferrum_kernel::Ctx) -> Result<Value
 }
 
 /// `PUT /mail/filing {apps_may_file}`: the caller's own choice; mail from then on, never what is already there.
-pub(crate) async fn set_filing(k: &Kernel, ctx: &ferrum_kernel::Ctx, allow: bool) -> Result<Value> {
-    let mut tx = k.db.tenant_tx(ctx.tenant).await?;
-    let mailbox = own_mailbox(&mut tx, ctx.tenant, ctx.user).await?;
+pub(crate) async fn set_filing(_k: &Kernel, tx: &mut Tx, ctx: &ferrum_kernel::Ctx, allow: bool) -> Result<Value> {
+    let mailbox = own_mailbox(tx, ctx.tenant, ctx.user).await?;
     sqlx::query(
         "insert into comms_mail_filing (tenant_id, mailbox_id, apps_may_file) values ($1, $2, $3) \
          on conflict (tenant_id, mailbox_id) do update set apps_may_file = excluded.apps_may_file, changed_at = now()",
@@ -718,20 +717,23 @@ pub(crate) async fn set_filing(k: &Kernel, ctx: &ferrum_kernel::Ctx, allow: bool
     .bind(ctx.tenant)
     .bind(mailbox)
     .bind(allow)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
-    tx.commit().await?;
-    filing(k, ctx).await
+    let private: bool = sqlx::query_scalar("select private from comms_mail_filing where tenant_id = $1 and mailbox_id = $2")
+        .bind(ctx.tenant)
+        .bind(mailbox)
+        .fetch_one(&mut **tx)
+        .await?;
+    Ok(json!({"apps_may_file": allow, "private": private, "filed": allow && !private}))
 }
 
 /// `PUT /mail/filing/private {email, private}` (Comms managers): a mailbox no app files, whatever its owner chose.
-pub(crate) async fn set_private(k: &Kernel, ctx: &ferrum_kernel::Ctx, email: &str, private: bool) -> Result<Value> {
+pub(crate) async fn set_private(_k: &Kernel, tx: &mut Tx, ctx: &ferrum_kernel::Ctx, email: &str, private: bool) -> Result<Value> {
     ctx.require("CommsSettings", ferrum_kernel::Action::Write)?;
-    let mut tx = k.db.tenant_tx(ctx.tenant).await?;
     let mailbox: Uuid = sqlx::query_scalar("select id from e_hosted_mailbox where tenant_id = $1 and lower(email) = $2")
         .bind(ctx.tenant)
         .bind(email.trim().to_lowercase())
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&mut **tx)
         .await?
         .ok_or_else(|| Error::NotFound("hosted mailbox".into()))?;
     sqlx::query(
@@ -741,9 +743,8 @@ pub(crate) async fn set_private(k: &Kernel, ctx: &ferrum_kernel::Ctx, email: &st
     .bind(ctx.tenant)
     .bind(mailbox)
     .bind(private)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
-    tx.commit().await?;
     Ok(json!({"email": email.trim().to_lowercase(), "private": private}))
 }
 

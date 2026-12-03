@@ -17,6 +17,56 @@
         unknown_outcome: reconcile
         completion: The hosted mailboxes follow the people and the Mail Domain as of now; the answer counts what each step did and lists what failed, with its reason
         returns: {type: object, properties: {failed: {type: array, items: {type: object}}}, additionalProperties: true}
+    - name: add_sender
+      label: Allow or Block a Sender
+      permission: write
+      collection: true
+      hidden: true
+      params:
+        - {name: sender, type: data, label: Sender, required: true, description: "An address (name@example.com) or a domain (example.com)"}
+        - {name: kind, type: data, label: List, required: true, description: "allow or block"}
+      contract:
+        effect: transactional_action
+        completion: The sender is on that list of the workspace's mail (moved from the other one)
+        returns: {type: object, properties: {sender: {type: string}, kind: {type: string}}}
+        agent: {money: false, destructive: false, decides: true}
+    - name: remove_sender
+      label: Remove a Sender
+      permission: write
+      collection: true
+      hidden: true
+      params:
+        - {name: who, type: data, label: Sender, required: true}
+      contract:
+        effect: transactional_action
+        completion: The sender is on neither list
+        returns: {type: object, properties: {sender: {type: string}, removed: {type: string}}}
+        agent: {money: false, destructive: true, decides: true}
+    - name: set_filing
+      label: Let Apps File My Mail
+      permission: read
+      collection: true
+      hidden: true
+      params:
+        - {name: apps_may_file, type: check, label: Apps may file my mail}
+      contract:
+        effect: transactional_action
+        completion: The caller's own choice holds for mail from now on, never for what is already there
+        returns: {type: object, properties: {apps_may_file: {type: boolean}, private: {type: boolean}, filed: {type: boolean}}}
+        agent: {money: false, destructive: false, decides: true}
+    - name: set_private
+      label: Keep a Mailbox Private
+      permission: read
+      collection: true
+      hidden: true
+      params:
+        - {name: email, type: data, label: Mailbox, required: true}
+        - {name: private, type: check, label: Private}
+      contract:
+        effect: transactional_action
+        completion: No app files the mailbox's mail while it is private, whatever its owner chose
+        returns: {type: object, properties: {email: {type: string}, private: {type: boolean}}}
+        agent: {money: false, destructive: false, decides: true}
 
 - name: HostedMailbox
   label: Hosted Mailbox
@@ -187,6 +237,19 @@
         completion: The message is no longer marked as spam; apps that would have taken it were not given it
         compensate_with: report_spam
         returns: {type: object, properties: {id: {type: string, format: uuid, x-ferrum-link: Communication}, spam: {type: boolean}, note: {type: string}}}
+    - name: mark_seen
+      label: Mark Seen
+      permission: read
+      collection: true
+      hidden: true
+      params:
+        - {name: communication, type: data, label: Communication, required: true}
+        - {name: seen, type: check, label: Seen}
+      contract:
+        effect: transactional_action
+        completion: The mail is marked seen or not, for whoever may read it (its own author, or through the record it is on)
+        returns: {type: object, properties: {id: {type: string}, seen: {type: boolean}}}
+        agent: {money: false, destructive: false, decides: false}
   form:
     - {label: Message, fields: [channel, direction, status, communication_date, email_account, sender, sender_name, recipients, cc, bcc, subject, content, text_content, attachments, importance, request_receipt]}
     - {label: Linked To, fields: [reference_entity, reference_id, reply_to, seen]}

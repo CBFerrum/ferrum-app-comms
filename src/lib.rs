@@ -74,6 +74,7 @@ pub fn register(hooks: &mut HookRegistry) {
         .register("Meeting", Arc::new(hosts::MeetingHook))
         .register("CalendarEvent", Arc::new(calendar::EventHook))
         .register("Calendar", Arc::new(calendars::CalendarHook))
+        .register("CalendarFeed", Arc::new(calendar::FeedHook))
         .register("CalendarTask", Arc::new(tasks::TaskHook))
         .register("HolidayCalendar", Arc::new(holidays::HolidayHook))
         .register("CommsSettings", Arc::new(hosted::SettingsHook))
@@ -88,6 +89,7 @@ pub fn register(hooks: &mut HookRegistry) {
     hooks.add_job_handler(Arc::new(preview::LinkPreviews { stand_in: false }));
     hooks.add_job_handler(Arc::new(hosts::MeetCommand));
     hooks.add_job_handler(Arc::new(sync::CalendarSync));
+    hooks.add_job_handler(Arc::new(subscribe::RefreshJob));
     hooks.add_personal_held(Arc::new(meetings::Attendance));
     // The programs beside the server whose files Comms renders as they start (`ferrum task render service:<name>`).
     hooks.add_companion("meet", Arc::new(meet::Service));

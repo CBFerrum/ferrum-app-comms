@@ -133,13 +133,23 @@ pub async fn handle(k: &Kernel, ctx: &Ctx, req: &SiteRequest, path: &[&str]) -> 
             Ok(ok(json!({"available": available, "recordings": available && recordings_on()})))
         }
         ("GET", [kind, id, "transcript"]) => Ok(ok(transcript(k, ctx, kind, uuid(id)?).await?)),
-        ("POST", [kind, id, "transcript"]) => Ok(ok(said(k, ctx, kind, uuid(id)?, util::body_json(req)?).await?)),
+        ("POST", [kind, id, "transcript"]) => {
+            let mut params = util::body_json(req)?;
+            params.insert("kind".into(), json!(kind));
+            params.insert("source".into(), json!(uuid(id)?));
+            Ok(ok(util::operate(k, ctx, req, "comms.meeting.say", json!({"params": params})).await?.result))
+        }
         ("GET", [kind, id, "recordings"]) => Ok(ok(recordings(k, ctx, kind, uuid(id)?).await?)),
         ("POST", [kind, id, "recordings"]) => Ok(created(start_recording(k, ctx, kind, uuid(id)?).await?)),
         ("POST", [kind, id, "recordings", rec, "stop"]) => Ok(ok(stop_recording(k, ctx, kind, uuid(id)?, uuid(rec)?).await?)),
-        ("POST", ["rooms"]) => Ok(created(new_room(k, ctx, util::body_json(req)?).await?)),
-        ("POST", ["room", id, "guest-link"]) => Ok(ok(guest_link(k, ctx, uuid(id)?, true).await?)),
-        ("DELETE", ["room", id, "guest-link"]) => Ok(ok(guest_link(k, ctx, uuid(id)?, false).await?)),
+        ("POST", ["rooms"]) => {
+            let params = util::body_json(req)?;
+            Ok(created(util::operate(k, ctx, req, "comms.meeting.start_room", json!({"params": params})).await?.result))
+        }
+        (m @ ("POST" | "DELETE"), ["room", id, "guest-link"]) => {
+            let params = json!({"room": uuid(id)?, "on": m == "POST"});
+            Ok(ok(util::operate(k, ctx, req, "comms.meeting.set_guest_link", json!({"params": params})).await?.result))
+        }
         ("GET", [kind, id, "knocks"]) => Ok(ok(knocks(k, ctx, kind, uuid(id)?).await?)),
         ("GET", [kind, id, "breakouts"]) => Ok(ok(crate::breakouts::state(k, ctx, kind, uuid(id)?).await?)),
         ("POST", [kind, id, "breakout", "token"]) => {
@@ -160,18 +170,16 @@ fn uuid(seg: &str) -> Result<Uuid> {
 }
 
 /// `POST /meet/rooms {title?}`: a room to meet in now.
-async fn new_room(k: &Kernel, ctx: &Ctx, body: Map<String, Value>) -> Result<Value> {
+pub(crate) async fn new_room(k: &Kernel, tx: &mut Tx, ctx: &Ctx, body: Map<String, Value>) -> Result<Value> {
     let title = body.get("title").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()).map_or_else(|| "Meeting".into(), |t| util::cut(t, 140));
     let id = Uuid::new_v4();
-    let mut tx = k.db.tenant_tx(ctx.tenant).await?;
     sqlx::query("insert into comms_meeting (tenant_id, id, title, created_by) values ($1, $2, $3, $4)")
         .bind(ctx.tenant)
         .bind(id)
         .bind(&title)
         .bind(ctx.user)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
-    tx.commit().await?;
     Ok(json!({"kind": "room", "id": id, "title": title}))
 }
 
@@ -307,7 +315,7 @@ impl ferrum_kernel::privacy::PersonalHeld for Transcripts {
 
 /// `POST /meet/{kind}/{id}/transcript {segment, text}`: what this person said, as their own browser
 /// heard it. A segment is theirs: saying it again replaces its words, and nobody else's.
-async fn said(k: &Kernel, ctx: &Ctx, kind: &str, id: Uuid, body: Map<String, Value>) -> Result<Value> {
+pub(crate) async fn said(k: &Kernel, tx: &mut Tx, ctx: &Ctx, kind: &str, id: Uuid, body: Map<String, Value>) -> Result<Value> {
     admit(k, ctx, kind, id).await?;
     let segment = body.get("segment").and_then(Value::as_str).unwrap_or_default();
     if segment.is_empty() || segment.len() > 100 || !segment.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) {
@@ -318,7 +326,6 @@ async fn said(k: &Kernel, ctx: &Ctx, kind: &str, id: Uuid, body: Map<String, Val
         return Err(Error::field("text", "what was said, up to 2000 characters"));
     }
     let name = if ctx.full_name.trim().is_empty() { ctx.email.clone() } else { ctx.full_name.clone() };
-    let mut tx = k.db.tenant_tx(ctx.tenant).await?;
     sqlx::query(
         "insert into comms_transcript (tenant_id, room, speaker, segment, speaker_name, text) values ($1, $2, $3, $4, $5, $6) \
          on conflict (tenant_id, room, speaker, segment) do update set text = excluded.text",
@@ -329,9 +336,8 @@ async fn said(k: &Kernel, ctx: &Ctx, kind: &str, id: Uuid, body: Map<String, Val
     .bind(segment)
     .bind(&name)
     .bind(text)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
-    tx.commit().await?;
     Ok(json!({"saved": true}))
 }
 
@@ -561,26 +567,24 @@ fn room_guest_path(slug: &str, room: Uuid, key: &str) -> String {
 
 /// `POST /meet/room/{id}/guest-link`: a new guest link for the room (the old one stops working);
 /// `DELETE`: no guest link.
-async fn guest_link(k: &Kernel, ctx: &Ctx, room: Uuid, on: bool) -> Result<Value> {
+pub(crate) async fn guest_link(k: &Kernel, tx: &mut Tx, ctx: &Ctx, room: Uuid, on: bool) -> Result<Value> {
     let key = on.then(|| URL_SAFE_NO_PAD.encode(rand::random::<[u8; 24]>()));
     // The room keeps it sealed (keys.rs), sealed before the transaction: the vault answers on a connection of its own.
     let kept = match &key {
         Some(key) => Some(keys::seal_guest_key(k, ctx.tenant, room, key).await?),
         None => None,
     };
-    let mut tx = k.db.tenant_tx(ctx.tenant).await?;
     let n = sqlx::query("update comms_meeting set guest_key = $3 where tenant_id = $1 and id = $2")
         .bind(ctx.tenant)
         .bind(room)
         .bind(&kept)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?
         .rows_affected();
     if n == 0 {
         return Err(Error::NotFound("Meeting".into()));
     }
-    let slug = util::slug(&mut tx, ctx.tenant).await?;
-    tx.commit().await?;
+    let slug = util::slug(tx, ctx.tenant).await?;
     Ok(json!({"guest_path": key.map(|key| room_guest_path(&slug, room, &key))}))
 }
 

@@ -405,26 +405,19 @@ pub async fn place_event(k: &Kernel, tx: &mut Tx, ctx: &Ctx, doc: &mut Doc) -> R
     Ok(())
 }
 
-/// `POST /calendar/subscriptions/{id}/refresh`: fetch one of my subscriptions now.
-pub async fn refresh(k: &Kernel, ctx: &Ctx, id: Uuid) -> Result<Value> {
-    let mut tx = k.db.tenant_tx(ctx.tenant).await?;
-    let cal = mine(&mut tx, ctx, id).await?;
-    tx.commit().await?;
-    if !util::b(&cal, "is_subscription") {
-        return Err(Error::invalid("this calendar is not a subscription"));
-    }
-    Ok(match crate::subscribe::refresh(k, ctx.tenant, id, false).await? {
-        Ok(said) => json!({"ok": true, "result": said}),
-        Err(e) => json!({"ok": false, "result": e}),
-    })
-}
-
 /// A calendar made, changed or acted on through the gate (`comms.calendar.*`): a person's own calendars, and those kept in
 /// step with an outside calendar (src/sync.rs).
 pub struct CalendarHook;
 
 #[async_trait]
 impl DocHook for CalendarHook {
+    async fn collection(&self, hc: &mut HookCtx<'_>, name: &str, params: &Value) -> Result<Option<Value>> {
+        match name {
+            "set_hours" => Ok(Some(crate::hours::set(hc.tx, hc.ctx, &util::json_param(params, "hours")?).await?)),
+            _ => Ok(None),
+        }
+    }
+
     async fn before_validate(&self, hc: &mut HookCtx<'_>, doc: &mut Doc) -> Result<()> {
         // A person's new calendar is their own.
         if !doc.contains_key("created_at") && !hc.ctx.is_system {
@@ -497,6 +490,14 @@ impl DocHook for CalendarHook {
         match name {
             "busy" => Ok(Some(crate::sync::busy(hc.tx, hc.ctx.tenant, s(doc, "owner").unwrap_or_default(), params).await?)),
             "sync_now" => Ok(Some(json!({"job": crate::sync::queue(hc.tx, hc.ctx.tenant, id).await?}))),
+            // A subscription is fetched by a job after the commit, one at a time; only its owner asks for it.
+            "refresh" => {
+                if s(doc, "owner").is_none_or(|o| o.to_lowercase() != hc.ctx.email.to_lowercase()) && !hc.ctx.is_system {
+                    return Err(Error::NotFound("Calendar".into()));
+                }
+                crate::subscribe::queue_refresh(hc.tx, hc.ctx.tenant, id).await?;
+                Ok(Some(json!({"queued": true})))
+            }
             "disconnect" => {
                 let sys = util::sys(hc.ctx);
                 // The copies leave as they came, from outside: nobody is told, nothing is pushed.

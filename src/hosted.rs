@@ -578,6 +578,22 @@ pub struct SettingsHook;
 
 #[async_trait]
 impl DocHook for SettingsHook {
+    /// The routes' work on the workspace's mail lists and filing choices, in the gate's transaction as the caller.
+    async fn collection(&self, hc: &mut HookCtx<'_>, name: &str, params: &Value) -> Result<Option<Value>> {
+        let body = util::obj(params.clone());
+        let flag = |n: &str| params.get(n).and_then(Value::as_bool).unwrap_or(false);
+        Ok(Some(match name {
+            "add_sender" => crate::mailadmin::add_sender(hc.kernel, hc.tx, hc.ctx, &body).await?,
+            "remove_sender" => crate::mailadmin::remove_sender(hc.kernel, hc.tx, hc.ctx, params.get("who").and_then(Value::as_str).unwrap_or_default()).await?,
+            "set_filing" => crate::arrivals::set_filing(hc.kernel, hc.tx, hc.ctx, flag("apps_may_file")).await?,
+            "set_private" => {
+                let email = params.get("email").and_then(Value::as_str).unwrap_or_default().to_string();
+                crate::arrivals::set_private(hc.kernel, hc.tx, hc.ctx, &email, flag("private")).await?
+            }
+            _ => return Ok(None),
+        }))
+    }
+
     /// A Mail Domain is taken only while it is proven to be this workspace's; clearing it, or saving the other settings
     /// with it as it was, always goes.
     async fn validate_change(&self, hc: &mut HookCtx<'_>, old: Option<&Doc>, doc: &Doc) -> Result<()> {

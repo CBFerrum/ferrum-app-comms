@@ -9,7 +9,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Captions, CircleDot, FileText, Mic } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "@ferrum/kit/primitives";
-import { api, errorMessage, t as tr, isolate } from "@ferrum/client";
+import { api, errorMessage, t as tr, isolate, newKey } from "@ferrum/client";
 import { confirmDialog, Dialog, toast } from "@ferrum/kit";
 import { MEET, mayRecord, recordingWords, segmentId, type MeetKind, type MeetPass, type Recording } from "./lib/meet";
 import { People } from "./People";
@@ -94,7 +94,7 @@ export function CallTools({ kind, id, recordings, pass }: { kind: MeetKind; id: 
         void localParticipant
           .sendText(text, { topic: "lk.transcription", attributes: { "lk.transcription_final": "true", "lk.segment_id": segment, ...(track ? { "lk.transcribed_track_id": track } : {}) } })
           .catch(() => undefined);
-        void api.post(`${MEET}/${kind}/${id}/transcript`, { segment, text }).catch(() => undefined);
+        void api.post(`${MEET}/${kind}/${id}/transcript`, { segment, text }, { idempotencyKey: newKey() }).catch(() => undefined);
       }
     };
     r.onerror = (e) => {

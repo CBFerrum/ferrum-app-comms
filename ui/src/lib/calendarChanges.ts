@@ -5,7 +5,7 @@
 // An event in a calendar shared with me to "make changes" goes through Calendar's own routes
 // (`/calendar/events`), which keep its owner the organizer; my own through the records API.
 
-import { api, docPath } from "@ferrum/client";
+import { api, docPath, newKey } from "@ferrum/client";
 import { CALENDAR, endBefore, followingRule, isoDay, skipping, type Occurrence, type Scope } from "./calendar";
 
 /** An event as the records API gives it. */
@@ -51,9 +51,9 @@ const own: Routes = {
 
 const shared: Routes = {
   get: (id) => api.get<EventDoc>(`${CALENDAR}/events/${id}/record`),
-  create: (body) => api.post<{ id: string; version?: number }>(`${CALENDAR}/events`, body),
-  patch: (id, body, version) => api.patch<{ version?: number }>(`${CALENDAR}/events/${id}`, body, version ? { ifMatch: version } : undefined),
-  del: (id) => api.del(`${CALENDAR}/events/${id}`),
+  create: (body) => api.post<{ id: string; version?: number }>(`${CALENDAR}/events`, body, { idempotencyKey: newKey() }),
+  patch: (id, body, version) => api.patch<{ version?: number }>(`${CALENDAR}/events/${id}`, body, version ? { ifMatch: version, idempotencyKey: newKey() } : { idempotencyKey: newKey() }),
+  del: (id) => api.del(`${CALENDAR}/events/${id}`, { idempotencyKey: newKey() }),
 };
 
 /** The routes for an event I reach at `level` (`edit`: a calendar shared with me to make changes). */

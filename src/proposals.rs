@@ -146,12 +146,11 @@ fn time(body: &Map<String, Value>, k: &str) -> Result<Option<DateTime<Utc>>> {
 }
 
 /// `POST /calendar/events/{id}/propose {start, end, occurrence?, note?}`: a guest's proposal.
-pub(crate) async fn propose(k: &Kernel, ctx: &Ctx, event: Uuid, body: Map<String, Value>) -> Result<Value> {
+pub(crate) async fn propose(k: &Kernel, tx: &mut Tx, ctx: &Ctx, event: Uuid, body: Map<String, Value>) -> Result<Value> {
     let me = ctx.email.to_lowercase();
     let (start, end) =
         (time(&body, "start")?.ok_or_else(|| Error::field("start", "is required"))?, time(&body, "end")?.ok_or_else(|| Error::field("end", "is required"))?);
-    let mut tx = k.db.tenant_tx(ctx.tenant).await?;
-    let doc = k.get_tx(&util::sys(ctx), &mut tx, "CalendarEvent", event, true).await.map_err(|_| Error::NotFound("Event".into()))?;
+    let doc = k.get_tx(&util::sys(ctx), tx, "CalendarEvent", event, true).await.map_err(|_| Error::NotFound("Event".into()))?;
     let guest = calendar::attendees(&doc).into_iter().find(|a| a.0 == me);
     let Some((_, name, _)) = guest else {
         return Err(if s(&doc, "owner").is_some_and(|o| o.eq_ignore_ascii_case(&me)) {
@@ -165,21 +164,19 @@ pub(crate) async fn propose(k: &Kernel, ctx: &Ctx, event: Uuid, body: Map<String
     }
     let p = checked(&doc, Proposal { start, end, occurrence: time(&body, "occurrence")?, note: body.get("note").and_then(Value::as_str).map(str::to_string) })?;
     let shown = if ctx.full_name.trim().is_empty() { name } else { Some(ctx.full_name.clone()) };
-    record(&mut tx, ctx.tenant, &doc, &me, shown.as_deref(), &p, false).await?;
-    tx.commit().await?;
+    record(tx, ctx.tenant, &doc, &me, shown.as_deref(), &p, false).await?;
     Ok(json!({"event": event, "start": util::ts(p.start), "end": util::ts(p.end), "occurrence": p.occurrence.map(util::ts)}))
 }
 
 /// `POST /calendar/events/{id}/proposals/{proposal} {action: accept|decline}`: the organizer's answer.
-pub(crate) async fn decide(k: &Kernel, ctx: &Ctx, event: Uuid, proposal: Uuid, body: Map<String, Value>) -> Result<Value> {
+pub(crate) async fn decide(k: &Kernel, tx: &mut Tx, ctx: &Ctx, event: Uuid, proposal: Uuid, body: Map<String, Value>) -> Result<Value> {
     let me = ctx.email.to_lowercase();
     let action = body.get("action").and_then(Value::as_str).unwrap_or_default();
     if !["accept", "decline"].contains(&action) {
         return Err(Error::field("action", "accept or decline"));
     }
-    let mut tx = k.db.tenant_tx(ctx.tenant).await?;
-    let doc = k.get_tx(&util::sys(ctx), &mut tx, "CalendarEvent", event, true).await.map_err(|_| Error::NotFound("Event".into()))?;
-    let shared = crate::calendars::shared_with(&mut tx, ctx.tenant, &me).await?;
+    let doc = k.get_tx(&util::sys(ctx), tx, "CalendarEvent", event, true).await.map_err(|_| Error::NotFound("Event".into()))?;
+    let shared = crate::calendars::shared_with(tx, ctx.tenant, &me).await?;
     // The organizer only: proposals are theirs to see and answer.
     if crate::calendars::level(&me, &doc, &shared) != Level::Owner {
         return Err(Error::NotFound("Event".into()));
@@ -190,7 +187,7 @@ pub(crate) async fn decide(k: &Kernel, ctx: &Ctx, event: Uuid, proposal: Uuid, b
     .bind(ctx.tenant)
     .bind(event)
     .bind(proposal)
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&mut **tx)
     .await?;
     let (email, _name, start, end, occurrence, by_mail) = row.ok_or_else(|| Error::NotFound("proposal".into()))?;
     let moved_to = if action == "accept" {
@@ -198,16 +195,16 @@ pub(crate) async fn decide(k: &Kernel, ctx: &Ctx, event: Uuid, proposal: Uuid, b
             // The whole event moves: its guests are told of the new time as of any change.
             None => {
                 let patch = util::obj(json!({"starts_at": util::ts(start), "ends_at": util::ts(end)}));
-                k.update_tx(ctx, &mut tx, "CalendarEvent", event, patch, doc.get("version").and_then(Value::as_i64)).await?;
+                k.update_tx(ctx, tx, "CalendarEvent", event, patch, doc.get("version").and_then(Value::as_i64)).await?;
                 event
             }
             // One occurrence: it leaves the series and becomes an event of its own at the new time.
             Some(at) => {
                 let copy = detached(&doc, start, end);
-                let made = util::doc_id(&k.insert_tx(ctx, &mut tx, "CalendarEvent", copy).await?)?;
+                let made = util::doc_id(&k.insert_tx(ctx, tx, "CalendarEvent", copy).await?)?;
                 let mut skip: Vec<Value> = doc.get("recurrence_exceptions").and_then(Value::as_array).cloned().unwrap_or_default();
                 skip.push(json!(util::ts(at)));
-                k.update_tx(ctx, &mut tx, "CalendarEvent", event, util::obj(json!({"recurrence_exceptions": skip})), None).await?;
+                k.update_tx(ctx, tx, "CalendarEvent", event, util::obj(json!({"recurrence_exceptions": skip})), None).await?;
                 made
             }
         };
@@ -216,11 +213,11 @@ pub(crate) async fn decide(k: &Kernel, ctx: &Ctx, event: Uuid, proposal: Uuid, b
             .bind(ctx.tenant)
             .bind(event)
             .bind(occurrence)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
         Some(made)
     } else {
-        sqlx::query("delete from comms_event_proposal where tenant_id = $1 and id = $2").bind(ctx.tenant).bind(proposal).execute(&mut *tx).await?;
+        sqlx::query("delete from comms_event_proposal where tenant_id = $1 and id = $2").bind(ctx.tenant).bind(proposal).execute(&mut **tx).await?;
         let subject = s(&doc, "subject").unwrap_or("(no title)");
         // The time that stays: the occurrence the proposal was for, else the event's.
         let mut stays = doc.clone();
@@ -228,28 +225,17 @@ pub(crate) async fn decide(k: &Kernel, ctx: &Ctx, event: Uuid, proposal: Uuid, b
             stays.insert("starts_at".into(), json!(util::ts(at)));
             stays.insert("ends_at".into(), json!(util::ts(at + (sr.end - sr.start))));
         }
-        match util::user_id(&mut tx, ctx.tenant, &email).await? {
+        match util::user_id(tx, ctx.tenant, &email).await? {
             Some(user) => {
                 let title = util::cut(&format!("Your proposed time was not taken: {subject}"), 200);
-                notify::send_kind(
-                    &mut tx,
-                    ctx.tenant,
-                    user,
-                    "comms.invitation",
-                    "inapp",
-                    &title,
-                    Some(&calendar::when(&stays)),
-                    Some("CalendarEvent"),
-                    Some(event),
-                )
-                .await?;
+                notify::send_kind(tx, ctx.tenant, user, "comms.invitation", "inapp", &title, Some(&calendar::when(&stays)), Some("CalendarEvent"), Some(event))
+                    .await?;
             }
-            None if by_mail => decline_by_mail(k, &mut tx, ctx, &doc, &email).await?,
+            None if by_mail => decline_by_mail(k, tx, ctx, &doc, &email).await?,
             None => {}
         }
         None
     };
-    tx.commit().await?;
     Ok(json!({"action": action, "event": moved_to.unwrap_or(event)}))
 }
 

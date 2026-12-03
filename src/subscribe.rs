@@ -232,6 +232,38 @@ fn outcome(changed: usize, removed: usize, total: usize) -> String {
 
 /// Fetches one subscription now and applies what it brings; records the outcome either way.
 /// `Err` only for a fault of this server (the database); a feed's failure is recorded and returned as `Ok(Err(..))`.
+/// The job that fetches one subscription now (`comms.calendar.refresh`), after the commit that asked for it.
+pub(crate) const REFRESH: &str = "comms.calendar.refresh";
+
+pub(crate) async fn queue_refresh(tx: &mut ferrum_kernel::Tx, tenant: Uuid, calendar: Uuid) -> Result<Uuid> {
+    let mut job = ferrum_kernel::jobs::NewJob::new(REFRESH, json!({"calendar": calendar}));
+    job.dedupe_key = Some(format!("{REFRESH}:{calendar}"));
+    job.max_attempts = 3;
+    ferrum_kernel::jobs::enqueue(tx, tenant, None, job).await
+}
+
+/// Fetches a subscription a person asked for: its outcome is the calendar's `fetch_result`, as each round's is.
+pub struct RefreshJob;
+
+#[async_trait::async_trait]
+impl ferrum_kernel::jobs::JobHandler for RefreshJob {
+    fn kind(&self) -> &'static str {
+        REFRESH
+    }
+
+    fn title(&self) -> &'static str {
+        "Calendar subscription fetched"
+    }
+
+    async fn run(&self, k: &Kernel, job: &ferrum_kernel::jobs::Job) -> Result<Value> {
+        let Some(id) = job.payload["calendar"].as_str().and_then(|c| c.parse().ok()) else { return Ok(json!({"skipped": true})) };
+        Ok(match refresh(k, job.tenant_id, id, false).await? {
+            Ok(said) => json!({"ok": true, "result": said}),
+            Err(e) => json!({"ok": false, "result": e}),
+        })
+    }
+}
+
 pub async fn refresh(k: &Kernel, tenant: Uuid, calendar: Uuid, allow_private: bool) -> Result<std::result::Result<String, String>> {
     let mut tx = k.db.tenant_tx(tenant).await?;
     let row: Option<(String, Option<bool>, Option<String>, Option<String>, Option<i64>)> =

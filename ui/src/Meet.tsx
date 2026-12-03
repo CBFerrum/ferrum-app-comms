@@ -444,8 +444,8 @@ function GuestLink({ room, initial }: { room: string; initial: string | null }) 
     setBusy(true);
     try {
       const r = on
-        ? await api.post<{ guest_path: string | null }>(`${MEET}/room/${room}/guest-link`)
-        : await api.del<{ guest_path: string | null }>(`${MEET}/room/${room}/guest-link`);
+        ? await api.post<{ guest_path: string | null }>(`${MEET}/room/${room}/guest-link`, {}, { idempotencyKey: newKey() })
+        : await api.del<{ guest_path: string | null }>(`${MEET}/room/${room}/guest-link`, { idempotencyKey: newKey() });
       setPath(r.guest_path);
       if (r.guest_path) await copy(`${location.origin}${r.guest_path}`, tr("Guest link"));
       else toast(tr("The guest link no longer works"));
@@ -483,7 +483,7 @@ export function MeetHomePage() {
     e.preventDefault();
     setBusy(true);
     try {
-      const room = await api.post<{ id: string }>(`${MEET}/rooms`, { title: title.trim() || undefined });
+      const room = await api.post<{ id: string }>(`${MEET}/rooms`, { title: title.trim() || undefined }, { idempotencyKey: newKey() });
       void navigate(`/meet/room/${room.id}`);
     } catch (err) {
       toast(errorMessage(err), "error");

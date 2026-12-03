@@ -37,6 +37,8 @@ roles:
       - {entity: HolidayCalendar, read: true}
       # Their own to-dos: nobody else sees them.
       - {entity: CalendarTask, read: true, write: true, create: true, delete: true, if_owner: true}
+      # Their own secret feed address (comms.calendar_feed.renew and .stop act on it as the system).
+      - {entity: CalendarFeed, create: true}
       # The channels they are in and those channels' messages (what chat's operations act on; also their search and agent).
       - {entity: ChatChannel, read: true, create: true, via: members.member}
       # A public channel is for everyone to read and join (the screen lists it too); a private or direct one only for its members.
@@ -47,8 +49,10 @@ roles:
       - {entity: ChatStatus, read: true, write: true, create: true, delete: true, if_owner: true}
       # The incoming webhooks of their channels: everyone in sees them; only owners make and change them (the hook says so).
       - {entity: ChatWebhook, read: true, write: true, create: true, delete: true, via: channel.members.member}
-      # A call's settings (no title, no people); its controls check that the caller is a host.
-      - {entity: Meeting, read: true}
+      # A call's settings (no title, no people); its controls check that the caller is a host. A room is started by anyone.
+      - {entity: Meeting, read: true, create: true}
+      # Their own choices about their mail (comms.comms_settings.set_filing): the settings themselves hold no secret they see.
+      - {entity: CommsSettings, read: true}
       # The shared address book, for mail and contacts apps (CRM's roles edit it).
       - {entity: Contact, read: true}
       - {entity: Address, read: true}

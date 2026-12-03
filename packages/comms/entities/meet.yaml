@@ -124,3 +124,44 @@
         unknown_outcome: reconcile
         completion: The message is kept with the meeting and every room is told to show it
         returns: {type: object, properties: {sent: {type: boolean}}}
+    - name: start_room
+      label: Start a Room
+      permission: create
+      collection: true
+      hidden: true
+      params:
+        - {name: title, type: data, label: Title}
+      contract:
+        effect: transactional_action
+        completion: A room to meet in now exists; its maker is its host
+        returns: {type: object, properties: {kind: {type: string}, id: {type: string, format: uuid}, title: {type: string}}}
+        agent: {money: false, destructive: false, decides: false}
+    - name: set_guest_link
+      label: Guest Link
+      permission: read
+      collection: true
+      hidden: true
+      params:
+        - {name: room, type: data, label: Room, required: true}
+        - {name: "on", type: check, label: A guest link}
+      contract:
+        effect: transactional_action
+        retention_days: 1
+        completion: The room has a new guest link (the old one stops working), or none
+        returns: {type: object, properties: {guest_path: {type: [string, "null"]}}}
+        agent: {money: false, destructive: false, decides: true}
+    - name: say
+      label: Add to the Transcript
+      permission: read
+      collection: true
+      hidden: true
+      params:
+        - {name: kind, type: data, label: Meeting kind, required: true}
+        - {name: source, type: data, label: Meeting, required: true}
+        - {name: segment, type: data, label: Segment, required: true}
+        - {name: text, type: text, label: Text, required: true}
+      contract:
+        effect: transactional_action
+        completion: What the caller said is in the meeting's transcript; a segment said again replaces its words, and only its speaker's
+        returns: {type: object, properties: {saved: {type: boolean}}}
+        agent: {money: false, destructive: false, decides: false}

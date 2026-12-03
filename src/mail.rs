@@ -500,6 +500,17 @@ pub struct CommunicationHook;
 
 #[async_trait]
 impl DocHook for CommunicationHook {
+    /// `mark_seen`: a mail the caller may read (their own, or through the record it is on), seen or not.
+    async fn collection(&self, hc: &mut HookCtx<'_>, name: &str, params: &Value) -> Result<Option<Value>> {
+        match name {
+            "mark_seen" => {
+                let body = util::obj(json!({"seen": params.get("seen").and_then(Value::as_bool).unwrap_or(true)}));
+                Ok(Some(mark_seen(hc.kernel, hc.tx, hc.ctx, util::uuid_param(params, "communication")?, body).await?))
+            }
+            _ => Ok(None),
+        }
+    }
+
     async fn before_validate(&self, hc: &mut HookCtx<'_>, doc: &mut Doc) -> Result<()> {
         // Attachments from users: files they may read, listed with their names and sizes.
         if !hc.ctx.is_system && doc.get("attachments").is_some_and(|v| !v.is_null()) {
@@ -1332,16 +1343,14 @@ pub async fn detail(k: &Kernel, ctx: &Ctx, comm: Uuid) -> Result<Value> {
 }
 
 /// `POST /communications/{id}/seen` `{seen}`.
-pub async fn mark_seen(k: &Kernel, ctx: &Ctx, comm: Uuid, body: Map<String, Value>) -> Result<Value> {
+pub async fn mark_seen(k: &Kernel, tx: &mut Tx, ctx: &Ctx, comm: Uuid, body: Map<String, Value>) -> Result<Value> {
     let seen = body.get("seen").and_then(Value::as_bool).unwrap_or(true);
-    let mut tx = k.db.tenant_tx(ctx.tenant).await?;
-    if !visible(k, ctx, &mut tx, comm).await? {
+    if !visible(k, ctx, tx, comm).await? {
         return Err(Error::NotFound("Communication".into()));
     }
     let mut v = Doc::new();
     v.insert("seen".into(), json!(seen));
-    k.set_values_tx(&util::sys(ctx), &mut tx, "Communication", comm, v).await?;
-    tx.commit().await?;
+    k.set_values_tx(&util::sys(ctx), tx, "Communication", comm, v).await?;
     Ok(json!({"id": comm, "seen": seen}))
 }
 

@@ -98,6 +98,26 @@ pub struct MeetingHook;
 
 #[async_trait]
 impl DocHook for MeetingHook {
+    /// `start_room`, `set_guest_link` (a host of the room only), `say`: the routes' work in the gate's transaction.
+    async fn collection(&self, hc: &mut HookCtx<'_>, name: &str, params: &Value) -> Result<Option<Value>> {
+        let body = util::obj(params.clone());
+        Ok(Some(match name {
+            "start_room" => meet::new_room(hc.kernel, hc.tx, hc.ctx, body).await?,
+            "set_guest_link" => {
+                let room = util::uuid_param(params, "room")?;
+                if !is_host(hc.kernel, hc.tx, hc.ctx, "room", room).await? {
+                    return Err(Error::Forbidden("only a host of this meeting can do this".into()));
+                }
+                meet::guest_link(hc.kernel, hc.tx, hc.ctx, room, params.get("on").and_then(Value::as_bool).unwrap_or(false)).await?
+            }
+            "say" => {
+                let kind = params.get("kind").and_then(Value::as_str).unwrap_or_default().to_string();
+                meet::said(hc.kernel, hc.tx, hc.ctx, &kind, util::uuid_param(params, "source")?, body).await?
+            }
+            _ => return Ok(None),
+        }))
+    }
+
     async fn action(&self, hc: &mut HookCtx<'_>, name: &str, doc: &Doc, params: &Value) -> Result<Option<Value>> {
         if !matches!(name, "mute" | "remove" | "end" | "set_recording" | "set_lobby" | "admit" | "refuse" | "open_breakouts" | "close_breakouts" | "broadcast")
         {

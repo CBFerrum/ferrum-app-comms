@@ -9,7 +9,7 @@ import { Check, CircleHelp, Clock, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { Button, Input, Label, Textarea } from "@ferrum/kit/primitives";
 import { toast } from "@ferrum/kit";
-import { api, docPath, errorMessage, isolate, t } from "@ferrum/client";
+import { api, docPath, errorMessage, isolate, t, newKey } from "@ferrum/client";
 import { CALENDAR } from "./lib/calendar";
 import { answersIn, counterIcs, eventOf, ferrumEvent, replyIcs, replyWords, RESPONSE, type PartStat } from "./lib/itip";
 import { fromInputIn, toInputIn } from "./lib/calendar";
@@ -57,7 +57,7 @@ export function InviteAnswer({ account, emailId, keywords, ics, me, boxes, title
       let how: string;
       if (theirs) {
         // The organiser's event is here: answered on it, and they are told in the app.
-        await api.post(`${CALENDAR}/events/${theirs.id}/rsvp`, { response: RESPONSE[a] });
+        await api.post(`${CALENDAR}/events/${theirs.id}/rsvp`, { response: RESPONSE[a] }, { idempotencyKey: newKey() });
         how = t("Your answer is on the event, and its organiser has been told.");
       } else {
         // From outside: into the person's calendar (not when declining), and a REPLY by mail to the organiser.
@@ -120,7 +120,7 @@ function ProposeByMail({ ics, account, boxes, guest, name, organiser, title }: {
     try {
       const events = await eventsWithUid(ev.uid);
       const theirs = events.find((x) => (x.owner ?? "").toLowerCase() === organiser);
-      if (theirs) await api.post(`${CALENDAR}/events/${theirs.id}/propose`, { start: a.toISOString(), end: z.toISOString(), note: note.trim() || undefined });
+      if (theirs) await api.post(`${CALENDAR}/events/${theirs.id}/propose`, { start: a.toISOString(), end: z.toISOString(), note: note.trim() || undefined }, { idempotencyKey: newKey() });
       else {
         const counter = counterIcs(ics, { email: guest.email, name }, a, z, note);
         if (!counter) throw new Error(t("This invitation cannot be answered by mail."));

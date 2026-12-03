@@ -103,6 +103,29 @@
         returns: {type: object, properties: {removed: {type: integer}}}
         completion: "The calendar, its copies of outside events and their links are gone; the provider is untouched"
         agent: {money: false, destructive: true, decides: false}
+    - name: refresh
+      label: Fetch Now
+      permission: write
+      hidden: true
+      condition: "doc.is_subscription == true"
+      contract:
+        effect: external_effect
+        unknown_outcome: reconcile
+        completion: "The subscription is fetched by a job after the commit, one at a time"
+        returns: {type: object, properties: {queued: {type: boolean}}}
+        agent: {money: false, destructive: false, decides: false}
+    - name: set_hours
+      label: Working Hours
+      permission: create
+      collection: true
+      hidden: true
+      params:
+        - {name: hours, type: text, label: Hours, required: true, description: "JSON: {days, from, to, timezone, away_from, away_to, away_decline, away_message}"}
+      contract:
+        effect: transactional_action
+        completion: "The caller's own working hours and time away are these"
+        returns: {type: object, additionalProperties: true}
+        agent: {money: false, destructive: false, decides: false}
   indexes: [[owner], [next_fetch_at]]
   list: {columns: [calendar_name, owner], sort: calendar_name asc}
 
@@ -146,6 +169,84 @@
     - {name: locked, type: check, read_only: true, no_copy: true, description: "Kept by the app of its record (a booking): changed through that app"}
   unique: [[owner, ical_uid]]
   indexes: [[starts_at], [owner], [calendar]]
+  actions:
+    - name: schedule
+      label: Schedule
+      permission: create
+      collection: true
+      hidden: true
+      params:
+        - {name: event, type: text, label: Event, required: true, description: "JSON: the event's fields"}
+        - {name: calendar, type: data, label: Calendar, required: true}
+      contract:
+        effect: transactional_action
+        completion: "The event is in the calendar: the caller's own, or one shared to make changes, whose owner is its organizer"
+        returns: {type: object, additionalProperties: true}
+        agent: {money: false, destructive: false, decides: false}
+    - name: change
+      label: Change
+      permission: read
+      collection: true
+      hidden: true
+      params:
+        - {name: event, type: data, label: Event, required: true}
+        - {name: changes, type: text, label: Changes, required: true, description: "JSON: the fields that change"}
+        - {name: version, type: int, label: Version}
+      contract:
+        effect: transactional_action
+        completion: "The event has the changes, made by its organizer or by someone its calendar is shared with to make changes"
+        returns: {type: object, additionalProperties: true}
+        agent: {money: false, destructive: false, decides: false}
+    - name: remove
+      label: Remove
+      permission: read
+      collection: true
+      hidden: true
+      params:
+        - {name: event, type: data, label: Event, required: true}
+      contract:
+        effect: transactional_action
+        completion: "The event is gone, as its organizer would remove it: its guests are told"
+        returns: {type: object, properties: {deleted: {type: string}}}
+        agent: {money: false, destructive: true, decides: false}
+    - name: rsvp
+      label: Answer
+      permission: read
+      hidden: true
+      params:
+        - {name: response, type: data, label: Answer, required: true, description: "Accepted, Declined, Tentative or Needs Action"}
+        - {name: note, type: data, label: Note}
+      contract:
+        effect: transactional_action
+        completion: "The caller's answer to the invitation is recorded and its organizer told"
+        returns: {type: object, properties: {event: {type: string}, response: {type: string}}}
+        agent: {money: false, destructive: false, decides: false}
+    - name: propose_time
+      label: Propose a Time
+      permission: read
+      hidden: true
+      params:
+        - {name: start, type: data, label: Start, required: true}
+        - {name: end, type: data, label: End, required: true}
+        - {name: note, type: data, label: Note}
+        - {name: occurrence, type: data, label: Occurrence}
+      contract:
+        effect: transactional_action
+        completion: "The guest's proposed time is kept for the organizer to decide"
+        returns: {type: object, additionalProperties: true}
+        agent: {money: false, destructive: false, decides: false}
+    - name: decide_proposal
+      label: Decide a Proposal
+      permission: read
+      hidden: true
+      params:
+        - {name: proposal, type: data, label: Proposal, required: true}
+        - {name: action, type: data, label: Decision, required: true, description: "accept or decline"}
+      contract:
+        effect: transactional_action
+        completion: "The organizer took the proposed time (the event moves) or declined it"
+        returns: {type: object, additionalProperties: true}
+        agent: {money: false, destructive: false, decides: false}
   form:
     - {label: Event, fields: [subject, starts_at, ends_at, all_day, timezone, location, meeting_link, status, visibility]}
     - {label: People, fields: [owner, attendees]}
@@ -161,6 +262,28 @@
   fields:
     - {name: person, type: email, required: true, unique: true, in_list: true}
     - {name: token, type: secret, read_only: true}
+  actions:
+    - name: renew
+      label: New Feed Address
+      permission: create
+      collection: true
+      hidden: true
+      contract:
+        effect: transactional_action
+        retention_days: 1
+        completion: "The caller has a new secret feed address, shown this once; the old one stops working"
+        returns: {type: object, properties: {active: {type: boolean}, token: {type: string}, path: {type: string}, url: {type: [string, "null"]}}}
+        agent: {money: false, destructive: false, decides: true}
+    - name: stop
+      label: No Feed Address
+      permission: create
+      collection: true
+      hidden: true
+      contract:
+        effect: transactional_action
+        completion: "The caller's feed address stops working"
+        returns: {type: object, properties: {active: {type: boolean}}}
+        agent: {money: false, destructive: true, decides: false}
 
 - name: CalendarTask
   label: Task

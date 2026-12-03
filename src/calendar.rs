@@ -240,12 +240,60 @@ async fn queue_invitation(hc: &mut HookCtx<'_>, doc: &Doc, to: &str, method: &st
 
 pub struct EventHook;
 
+/// The caller's secret feed address (`comms.calendar_feed.renew`, `.stop`).
+pub struct FeedHook;
+
+#[async_trait]
+impl DocHook for FeedHook {
+    async fn collection(&self, hc: &mut HookCtx<'_>, name: &str, _params: &Value) -> Result<Option<Value>> {
+        match name {
+            "renew" | "stop" => Ok(Some(feed_change(hc.kernel, hc.tx, hc.ctx, name == "renew").await?)),
+            _ => Ok(None),
+        }
+    }
+}
+
 fn is_organizer(ctx: &Ctx, doc: &Doc) -> bool {
     ctx.is_system || ctx.is_admin || lower(s(doc, "owner")) == ctx.email.to_lowercase()
 }
 
 #[async_trait]
 impl DocHook for EventHook {
+    /// `rsvp`, `propose_time`, `decide_proposal`: the routes' work, in the gate's transaction as the caller.
+    async fn action(&self, hc: &mut HookCtx<'_>, name: &str, doc: &Doc, params: &Value) -> Result<Option<Value>> {
+        let event = util::doc_id(doc)?;
+        let body = util::obj(params.clone());
+        Ok(Some(match name {
+            "rsvp" => rsvp(hc.kernel, hc.tx, hc.ctx, event, body).await?,
+            "propose_time" => crate::proposals::propose(hc.kernel, hc.tx, hc.ctx, event, body).await?,
+            "decide_proposal" => {
+                let proposal = util::uuid_param(params, "proposal")?;
+                crate::proposals::decide(hc.kernel, hc.tx, hc.ctx, event, proposal, body).await?
+            }
+            _ => return Ok(None),
+        }))
+    }
+
+    /// `schedule`, `change`, `remove`: events in a calendar of the caller's or one shared with them to make changes (the
+    /// share is checked here, so these act on an event the caller's own rights may not show).
+    async fn collection(&self, hc: &mut HookCtx<'_>, name: &str, params: &Value) -> Result<Option<Value>> {
+        Ok(Some(match name {
+            "schedule" => {
+                let mut body = util::json_param(params, "event")?;
+                if let Some(c) = params.get("calendar").filter(|c| !c.is_null()) {
+                    body.insert("calendar".into(), c.clone());
+                }
+                create_event(hc.kernel, hc.tx, hc.ctx, body).await?
+            }
+            "change" => {
+                let version = params.get("version").and_then(Value::as_i64);
+                shared_edit(hc.kernel, hc.tx, hc.ctx, util::uuid_param(params, "event")?, util::json_param(params, "changes")?, version).await?
+            }
+            "remove" => shared_delete(hc.kernel, hc.tx, hc.ctx, util::uuid_param(params, "event")?).await?,
+            _ => return Ok(None),
+        }))
+    }
+
     async fn before_validate(&self, hc: &mut HookCtx<'_>, doc: &mut Doc) -> Result<()> {
         let event = id(doc, "id");
         // Canonical forms first, so an unchanged event never looks changed.
@@ -798,15 +846,14 @@ pub(crate) async fn record_answer(
 const RESPONSES: &[&str] = &["Accepted", "Declined", "Tentative", "Needs Action"];
 
 /// `POST /calendar/events/{id}/rsvp` `{response: Accepted|Declined|Tentative|Needs Action, note?}`.
-pub(crate) async fn rsvp(k: &Kernel, ctx: &Ctx, event: Uuid, body: Map<String, Value>) -> Result<Value> {
+pub(crate) async fn rsvp(k: &Kernel, tx: &mut Tx, ctx: &Ctx, event: Uuid, body: Map<String, Value>) -> Result<Value> {
     let response = body.get("response").and_then(Value::as_str).unwrap_or_default().to_string();
     if !RESPONSES.contains(&response.as_str()) {
         return Err(Error::field("response", "must be Accepted, Declined, Tentative or Needs Action"));
     }
     let note = body.get("note").and_then(Value::as_str).map(|n| util::clean_line(n, 500));
     let me = ctx.email.to_lowercase();
-    let mut tx = k.db.tenant_tx(ctx.tenant).await?;
-    let doc = k.get_tx(&util::sys(ctx), &mut tx, "CalendarEvent", event, true).await.map_err(|_| Error::NotFound("Event".into()))?;
+    let doc = k.get_tx(&util::sys(ctx), tx, "CalendarEvent", event, true).await.map_err(|_| Error::NotFound("Event".into()))?;
     if !attendees(&doc).iter().any(|a| a.0 == me) {
         return Err(if lower(s(&doc, "owner")) == me || s(&doc, "visibility") == Some("Public") {
             Error::invalid("you are not on this event's guest list")
@@ -815,8 +862,7 @@ pub(crate) async fn rsvp(k: &Kernel, ctx: &Ctx, event: Uuid, body: Map<String, V
         });
     }
     let who = if ctx.full_name.trim().is_empty() { ctx.email.clone() } else { ctx.full_name.clone() };
-    record_answer(k, &mut tx, ctx.tenant, &util::elevated(ctx), &doc, &me, &response, note.as_deref(), &who).await?;
-    tx.commit().await?;
+    record_answer(k, tx, ctx.tenant, &util::elevated(ctx), &doc, &me, &response, note.as_deref(), &who).await?;
     Ok(json!({"event": event, "response": response}))
 }
 
@@ -956,40 +1002,41 @@ async fn feed_record(tx: &mut Tx, ctx: &Ctx) -> Result<Option<Uuid>> {
         .await?)
 }
 
-/// `GET|POST|DELETE /calendar/feed`: whether I have a feed URL / a new one (shown once) / none.
-async fn feed_token(k: &Kernel, ctx: &Ctx, method: &str) -> Result<Value> {
+/// `comms.calendar_feed.renew` and `.stop`: the caller's own feed, a new address (shown once) or none, as the system.
+pub(crate) async fn feed_change(k: &Kernel, tx: &mut Tx, ctx: &Ctx, renew: bool) -> Result<Value> {
     let sys = util::sys(ctx);
+    let feed = feed_record(tx, ctx).await?;
+    if !renew {
+        if let Some(f) = feed {
+            k.delete_tx(&sys, tx, "CalendarFeed", f, None).await?;
+        }
+        return Ok(json!({"active": false}));
+    }
+    let secret = util::new_token();
+    let mut values = Doc::new();
+    values.insert("token".into(), json!(secret));
+    let f = match feed {
+        Some(f) => {
+            k.update_tx(&sys, tx, "CalendarFeed", f, values, None).await?;
+            f
+        }
+        None => {
+            values.insert("person".into(), json!(ctx.email.to_lowercase()));
+            util::doc_id(&k.insert_tx(&sys, tx, "CalendarFeed", values).await?)?
+        }
+    };
+    let token = util::record_token(f, &secret);
+    // Calendar services fetch it: the address other services call.
+    let (path, url) = util::public_url(k, tx, ctx.tenant, &format!("/calendar/{token}.ics"), util::For::Services).await?;
+    Ok(json!({"active": true, "token": token, "path": path, "url": url}))
+}
+
+/// `GET /calendar/feed`: whether I have a feed address (POST and DELETE are `comms.calendar_feed.renew` and `.stop`).
+async fn feed_token(k: &Kernel, ctx: &Ctx) -> Result<Value> {
     let mut tx = k.db.tenant_tx(ctx.tenant).await?;
-    let feed = feed_record(&mut tx, ctx).await?;
-    let out = match (method, feed) {
-        ("GET", Some(f)) => json!({"active": crate::keys::field(k, &mut tx, ctx.tenant, "CalendarFeed", f, "token").await?.is_some()}),
-        ("GET", None) => json!({"active": false}),
-        ("POST", _) => {
-            let secret = util::new_token();
-            let mut values = Doc::new();
-            values.insert("token".into(), json!(secret));
-            let f = match feed {
-                Some(f) => {
-                    k.update_tx(&sys, &mut tx, "CalendarFeed", f, values, None).await?;
-                    f
-                }
-                None => {
-                    values.insert("person".into(), json!(ctx.email.to_lowercase()));
-                    util::doc_id(&k.insert_tx(&sys, &mut tx, "CalendarFeed", values).await?)?
-                }
-            };
-            let token = util::record_token(f, &secret);
-            // Calendar services fetch it: the address other services call.
-            let (path, url) = util::public_url(k, &mut tx, ctx.tenant, &format!("/calendar/{token}.ics"), util::For::Services).await?;
-            json!({"active": true, "token": token, "path": path, "url": url})
-        }
-        ("DELETE", f) => {
-            if let Some(f) = f {
-                k.delete_tx(&sys, &mut tx, "CalendarFeed", f, None).await?;
-            }
-            json!({"active": false})
-        }
-        _ => return Err(Error::NotFound("calendar endpoint".into())),
+    let out = match feed_record(&mut tx, ctx).await? {
+        Some(f) => json!({"active": crate::keys::field(k, &mut tx, ctx.tenant, "CalendarFeed", f, "token").await?.is_some()}),
+        None => json!({"active": false}),
     };
     tx.commit().await?;
     Ok(out)
@@ -1307,23 +1354,21 @@ async fn check_target(tx: &mut Tx, ctx: &Ctx, doc: &Doc, body: &Doc) -> Result<(
 /// `POST /calendar/events`: an event in one of my calendars, or in one shared with me to "make
 /// changes", where its owner is the organizer (invitations and reminders are theirs, as in Google
 /// Calendar) and the event records that I made it (`created_by`).
-async fn create_event(k: &Kernel, ctx: &Ctx, body: Map<String, Value>) -> Result<Value> {
+async fn create_event(k: &Kernel, tx: &mut Tx, ctx: &Ctx, body: Map<String, Value>) -> Result<Value> {
     let mut doc = delegate_body(body)?;
     let calendar: Uuid =
         doc.get("calendar").and_then(Value::as_str).and_then(|c| c.parse().ok()).ok_or_else(|| Error::field("calendar", "say which calendar it goes in"))?;
-    let mut tx = k.db.tenant_tx(ctx.tenant).await?;
-    let (owner, level) = calendar_level(&mut tx, ctx, calendar).await?;
+    let (owner, level) = calendar_level(tx, ctx, calendar).await?;
     let saved = match level {
         Level::None | Level::FreeBusy => return Err(Error::NotFound("Calendar".into())),
         Level::Details => return Err(Error::Forbidden("you may see this calendar, not add to it".into())),
-        Level::Owner => k.insert_tx(ctx, &mut tx, "CalendarEvent", doc).await?,
+        Level::Owner => k.insert_tx(ctx, tx, "CalendarEvent", doc).await?,
         Level::Edit => {
             ctx.require("CalendarEvent", Action::Create)?;
             doc.insert("owner".into(), json!(owner));
-            k.insert_tx(&util::elevated(ctx), &mut tx, "CalendarEvent", doc).await?
+            k.insert_tx(&util::elevated(ctx), tx, "CalendarEvent", doc).await?
         }
     };
-    tx.commit().await?;
     Ok(Value::Object(saved))
 }
 
@@ -1340,23 +1385,19 @@ async fn event_record(k: &Kernel, ctx: &Ctx, event: Uuid) -> Result<Value> {
 
 /// `PATCH /calendar/events/{id}` (`If-Match: {version}` optional): a change by its organizer or by
 /// someone its calendar is shared with to "make changes".
-async fn shared_edit(k: &Kernel, ctx: &Ctx, event: Uuid, body: Map<String, Value>, version: Option<i64>) -> Result<Value> {
+async fn shared_edit(k: &Kernel, tx: &mut Tx, ctx: &Ctx, event: Uuid, body: Map<String, Value>, version: Option<i64>) -> Result<Value> {
     let body = delegate_body(body)?;
-    let mut tx = k.db.tenant_tx(ctx.tenant).await?;
-    let (doc, level) = changeable(k, &mut tx, ctx, event).await?;
-    check_target(&mut tx, ctx, &doc, &body).await?;
+    let (doc, level) = changeable(k, tx, ctx, event).await?;
+    check_target(tx, ctx, &doc, &body).await?;
     let version = version.or_else(|| doc.get("version").and_then(Value::as_i64));
-    let saved = k.update_tx(&writer(ctx, level), &mut tx, "CalendarEvent", event, body, version).await?;
-    tx.commit().await?;
+    let saved = k.update_tx(&writer(ctx, level), tx, "CalendarEvent", event, body, version).await?;
     Ok(Value::Object(saved))
 }
 
 /// `DELETE /calendar/events/{id}`: as the organizer would (its guests are told).
-async fn shared_delete(k: &Kernel, ctx: &Ctx, event: Uuid) -> Result<Value> {
-    let mut tx = k.db.tenant_tx(ctx.tenant).await?;
-    let (_, level) = changeable(k, &mut tx, ctx, event).await?;
-    k.delete_tx(&writer(ctx, level), &mut tx, "CalendarEvent", event, None).await?;
-    tx.commit().await?;
+async fn shared_delete(k: &Kernel, tx: &mut Tx, ctx: &Ctx, event: Uuid) -> Result<Value> {
+    let (_, level) = changeable(k, tx, ctx, event).await?;
+    k.delete_tx(&writer(ctx, level), tx, "CalendarEvent", event, None).await?;
     Ok(json!({"deleted": event}))
 }
 
@@ -1411,10 +1452,22 @@ pub async fn handle(k: &Kernel, ctx: &Ctx, req: &SiteRequest, path: &[&str]) -> 
         ("GET", ["tasks"]) => return crate::tasks::list(k, ctx, req).await,
         ("POST", ["freebusy"]) => free_busy(k, ctx, util::body_json(req)?).await?,
         ("GET", ["events", e]) => event_detail(k, ctx, uuid(e)?).await?,
-        ("POST", ["events", e, "rsvp"]) => rsvp(k, ctx, uuid(e)?, util::body_json(req)?).await?,
-        ("POST", ["events", e, "propose"]) => crate::proposals::propose(k, ctx, uuid(e)?, util::body_json(req)?).await?,
-        ("POST", ["events", e, "proposals", p]) => crate::proposals::decide(k, ctx, uuid(e)?, uuid(p)?, util::body_json(req)?).await?,
-        (m, ["feed"]) => feed_token(k, ctx, m).await?,
+        ("POST", ["events", e, "rsvp"]) => {
+            let body = Value::Object(util::body_json(req)?);
+            util::operate(k, ctx, req, "comms.calendar_event.rsvp", json!({"id": uuid(e)?, "params": body})).await?.result
+        }
+        ("POST", ["events", e, "propose"]) => {
+            let body = Value::Object(util::body_json(req)?);
+            util::operate(k, ctx, req, "comms.calendar_event.propose_time", json!({"id": uuid(e)?, "params": body})).await?.result
+        }
+        ("POST", ["events", e, "proposals", p]) => {
+            let mut body = util::body_json(req)?;
+            body.insert("proposal".into(), json!(uuid(p)?));
+            util::operate(k, ctx, req, "comms.calendar_event.decide_proposal", json!({"id": uuid(e)?, "params": body})).await?.result
+        }
+        ("GET", ["feed"]) => feed_token(k, ctx).await?,
+        ("POST", ["feed"]) => util::operate(k, ctx, req, "comms.calendar_feed.renew", json!({"params": {}})).await?.result,
+        ("DELETE", ["feed"]) => util::operate(k, ctx, req, "comms.calendar_feed.stop", json!({"params": {}})).await?.result,
         ("POST", ["import"]) => import(k, ctx, req).await?,
         ("GET", ["export"]) => return export(k, ctx).await,
         ("GET", ["search"]) => search(k, ctx, req).await?,
@@ -1424,20 +1477,29 @@ pub async fn handle(k: &Kernel, ctx: &Ctx, req: &SiteRequest, path: &[&str]) -> 
             let body = if m == "PATCH" { util::body_json(req)? } else { Map::new() };
             crate::calendars::change(k, ctx, m, Some(uuid(c)?), body, util::param(req, "events")).await?
         }
-        ("POST", ["events"]) => create_event(k, ctx, util::body_json(req)?).await?,
+        ("POST", ["events"]) => {
+            let body = util::body_json(req)?;
+            let calendar = body.get("calendar").cloned().unwrap_or(Value::Null);
+            let params = json!({"event": Value::Object(body).to_string(), "calendar": calendar});
+            util::operate(k, ctx, req, "comms.calendar_event.schedule", json!({"params": params})).await?.result
+        }
         ("GET", ["events", e, "record"]) => event_record(k, ctx, uuid(e)?).await?,
         ("PATCH", ["events", e]) => {
-            let version = util::header(req, "if-match").and_then(|v| v.trim().trim_matches('"').parse().ok());
-            shared_edit(k, ctx, uuid(e)?, util::body_json(req)?, version).await?
+            let version: Option<i64> = util::header(req, "if-match").and_then(|v| v.trim().trim_matches('"').parse().ok());
+            let params = json!({"event": uuid(e)?, "changes": Value::Object(util::body_json(req)?).to_string(), "version": version});
+            util::operate(k, ctx, req, "comms.calendar_event.change", json!({"params": params})).await?.result
         }
-        ("DELETE", ["events", e]) => shared_delete(k, ctx, uuid(e)?).await?,
+        ("DELETE", ["events", e]) => util::operate(k, ctx, req, "comms.calendar_event.remove", json!({"params": {"event": uuid(e)?}})).await?.result,
         ("GET", ["groups"]) => crate::calendars::groups(k, ctx).await?,
         ("GET", ["outside"]) => crate::sync::outside(k, ctx, util::param(req, "connection")).await?,
         (_, ["rooms", rest @ ..]) => crate::rooms::handle(k, ctx, req, rest).await?,
         ("POST", ["subscriptions"]) => crate::subscribe::subscribe(k, ctx, util::body_json(req)?, false).await?,
-        ("POST", ["subscriptions", c, "refresh"]) => crate::calendars::refresh(k, ctx, uuid(c)?).await?,
+        ("POST", ["subscriptions", c, "refresh"]) => util::operate(k, ctx, req, "comms.calendar.refresh", json!({"id": uuid(c)?})).await?.result,
         ("GET", ["hours"]) => crate::hours::handle(k, ctx, "GET", None).await?,
-        ("PUT", ["hours"]) => crate::hours::handle(k, ctx, "PUT", Some(util::body_json(req)?)).await?,
+        ("PUT", ["hours"]) => {
+            let params = json!({"hours": Value::Object(util::body_json(req)?).to_string()});
+            util::operate(k, ctx, req, "comms.calendar.set_hours", json!({"params": params})).await?.result
+        }
         _ => return Err(Error::NotFound("calendar endpoint".into())),
     };
     Ok(util::ok(out))

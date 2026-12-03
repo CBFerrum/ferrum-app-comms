@@ -103,24 +103,26 @@ pub async fn of(tx: &mut Tx, tenant: Uuid, people: &[String]) -> Result<BTreeMap
     Ok(rows.into_iter().filter_map(|(p, v)| Some((p, serde_json::from_value(v).ok()?))).collect())
 }
 
-/// `GET|PUT /calendar/hours`: mine (the defaults until I set them).
+/// `comms.calendar.set_hours`: the caller's own working hours and time away, in the gate's transaction.
+pub(crate) async fn set(tx: &mut Tx, ctx: &Ctx, body: &Map<String, Value>) -> Result<Value> {
+    let h = Hours::from_body(body)?;
+    sqlx::query(
+        "insert into comms_calendar_hours (tenant_id, person, hours, updated_at) values ($1, $2, $3, now()) \
+         on conflict (tenant_id, person) do update set hours = excluded.hours, updated_at = now()",
+    )
+    .bind(ctx.tenant)
+    .bind(ctx.email.to_lowercase())
+    .bind(serde_json::to_value(&h).map_err(|e| Error::invalid(e.to_string()))?)
+    .execute(&mut **tx)
+    .await?;
+    Ok(serde_json::to_value(h).unwrap_or_default())
+}
+
+/// `GET|PUT /calendar/hours`: mine (the defaults until I set them); PUT is `comms.calendar.set_hours`.
 pub async fn handle(k: &Kernel, ctx: &Ctx, method: &str, body: Option<Map<String, Value>>) -> Result<Value> {
     let me = ctx.email.to_lowercase();
     let mut tx = k.db.tenant_tx(ctx.tenant).await?;
     let out = match (method, body) {
-        ("PUT", Some(body)) => {
-            let h = Hours::from_body(&body)?;
-            sqlx::query(
-                "insert into comms_calendar_hours (tenant_id, person, hours, updated_at) values ($1, $2, $3, now()) \
-                 on conflict (tenant_id, person) do update set hours = excluded.hours, updated_at = now()",
-            )
-            .bind(ctx.tenant)
-            .bind(&me)
-            .bind(serde_json::to_value(&h).map_err(|e| Error::invalid(e.to_string()))?)
-            .execute(&mut *tx)
-            .await?;
-            serde_json::to_value(h).unwrap_or_default()
-        }
         ("GET", _) => {
             let mine = of(&mut tx, ctx.tenant, std::slice::from_ref(&me)).await?.remove(&me);
             json!({"saved": mine.is_some(), "hours": mine.unwrap_or_default()})

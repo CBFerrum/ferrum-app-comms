@@ -14,7 +14,7 @@
 use crate::hosted::{self, Admin};
 use crate::util;
 use chrono::{DateTime, Duration, Utc};
-use ferrum_kernel::{Action, Ctx, Error, Kernel, Result};
+use ferrum_kernel::{Action, Ctx, Error, Kernel, Result, Tx};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -29,14 +29,12 @@ fn manager(ctx: &Ctx) -> Result<()> {
 }
 
 /// An administrative change in the audit trail of the workspace's Communication Settings.
-async fn audit(k: &Kernel, ctx: &Ctx, action: &str, diff: Value) -> Result<()> {
-    let mut tx = k.db.tenant_tx(ctx.tenant).await?;
+async fn audit(_k: &Kernel, tx: &mut Tx, ctx: &Ctx, action: &str, diff: Value) -> Result<()> {
     let settings: Option<Uuid> =
-        sqlx::query_scalar("select id from e_comms_settings where tenant_id = $1 limit 1").bind(ctx.tenant).fetch_optional(&mut *tx).await?;
+        sqlx::query_scalar("select id from e_comms_settings where tenant_id = $1 limit 1").bind(ctx.tenant).fetch_optional(&mut **tx).await?;
     if let Some(id) = settings {
-        ferrum_kernel::audit::record(&mut tx, ctx, "CommsSettings", id, action, None, diff).await?;
+        ferrum_kernel::audit::record(tx, ctx, "CommsSettings", id, action, None, diff).await?;
     }
-    tx.commit().await?;
     Ok(())
 }
 
@@ -52,7 +50,9 @@ pub(crate) async fn set_quota(k: &Kernel, ctx: &Ctx, account: &str, body: &serde
     let ours = accounts.people.values().chain(accounts.groups.values()).find(|a| a.id == account).ok_or_else(|| Error::NotFound("mailbox".into()))?;
     let r = admin.jmap(k, vec![("x:Account/set", json!({"update": {account: {"quotas/maxDiskQuota": bytes}}}))]).await?;
     hosted::updated(&r[0], account)?;
-    audit(k, ctx, "mail.quota", json!({"mailbox": ours.name, "quota": bytes})).await?;
+    let mut tx = k.db.tenant_tx(ctx.tenant).await?;
+    audit(k, &mut tx, ctx, "mail.quota", json!({"mailbox": ours.name, "quota": bytes})).await?;
+    tx.commit().await?;
     Ok(json!({"account": account, "quota": bytes}))
 }
 
@@ -155,7 +155,7 @@ pub(crate) async fn senders(k: &Kernel, ctx: &Ctx) -> Result<Value> {
 
 /// `POST /domain/senders {sender, kind: allow|block}`: adds one (or moves it to the other list).
 /// The workspace's own domain cannot be blocked.
-pub(crate) async fn add_sender(k: &Kernel, ctx: &Ctx, body: &serde_json::Map<String, Value>) -> Result<Value> {
+pub(crate) async fn add_sender(k: &Kernel, tx: &mut Tx, ctx: &Ctx, body: &serde_json::Map<String, Value>) -> Result<Value> {
     manager(ctx)?;
     let kind = body.get("kind").and_then(Value::as_str).filter(|k| ["allow", "block"].contains(k)).ok_or_else(|| Error::field("kind", "allow or block"))?;
     let who = sender(body.get("sender").and_then(Value::as_str).unwrap_or_default())
@@ -166,7 +166,6 @@ pub(crate) async fn add_sender(k: &Kernel, ctx: &Ctx, body: &serde_json::Map<Str
     {
         return Err(Error::field("sender", "the workspace's own domain and its people cannot be blocked here"));
     }
-    let mut tx = k.db.tenant_tx(ctx.tenant).await?;
     sqlx::query(
         "insert into comms_mail_sender (tenant_id, sender, kind, added_by) values ($1, $2, $3, $4) \
          on conflict (tenant_id, sender) do update set kind = excluded.kind, added_by = excluded.added_by, added_at = now()",
@@ -175,26 +174,23 @@ pub(crate) async fn add_sender(k: &Kernel, ctx: &Ctx, body: &serde_json::Map<Str
     .bind(&who)
     .bind(kind)
     .bind(ctx.user)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
-    tx.commit().await?;
-    audit(k, ctx, &format!("mail.{kind}"), json!({"sender": who})).await?;
+    audit(k, tx, ctx, &format!("mail.{kind}"), json!({"sender": who})).await?;
     Ok(json!({"sender": who, "kind": kind}))
 }
 
 /// `DELETE /domain/senders/{sender}`.
-pub(crate) async fn remove_sender(k: &Kernel, ctx: &Ctx, who: &str) -> Result<Value> {
+pub(crate) async fn remove_sender(k: &Kernel, tx: &mut Tx, ctx: &Ctx, who: &str) -> Result<Value> {
     manager(ctx)?;
     let who = who.trim().to_lowercase();
-    let mut tx = k.db.tenant_tx(ctx.tenant).await?;
     let gone: Option<String> = sqlx::query_scalar("delete from comms_mail_sender where tenant_id = $1 and sender = $2 returning kind")
         .bind(ctx.tenant)
         .bind(&who)
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&mut **tx)
         .await?;
-    tx.commit().await?;
     let kind = gone.ok_or_else(|| Error::NotFound("sender".into()))?;
-    audit(k, ctx, &format!("mail.un{kind}"), json!({"sender": who})).await?;
+    audit(k, tx, ctx, &format!("mail.un{kind}"), json!({"sender": who})).await?;
     Ok(json!({"sender": who, "removed": kind}))
 }
 

@@ -1034,7 +1034,9 @@ async fn put(k: &Kernel, ctx: &Ctx, req: &SiteRequest, r: &Res) -> Result<SiteRe
                 let answer = response(&a.partstat);
                 let stored = calendar_attendees(&doc).into_iter().find(|(e, _, _)| *e == me).map(|(_, _, r)| r);
                 if stored.as_deref() != Some(answer) {
-                    calendar::rsvp(k, ctx, id, util::obj(json!({"response": answer}))).await?;
+                    let mut tx = k.db.tenant_tx(ctx.tenant).await?;
+                    calendar::rsvp(k, &mut tx, ctx, id, util::obj(json!({"response": answer}))).await?;
+                    tx.commit().await?;
                 }
             }
             Ok(SiteResponse::text(204, "text/plain", ""))
@@ -1178,7 +1180,9 @@ async fn delete(k: &Kernel, ctx: &Ctx, req: &SiteRequest, r: &Res) -> Result<Sit
     if c.level == Level::Edit || s(&doc, "owner").unwrap_or_default().eq_ignore_ascii_case(&ctx.email) {
         k.delete(&writer(ctx, c), "CalendarEvent", id, None).await?;
     } else {
-        calendar::rsvp(k, ctx, id, util::obj(json!({"response": "Declined"}))).await?;
+        let mut tx = k.db.tenant_tx(ctx.tenant).await?;
+        calendar::rsvp(k, &mut tx, ctx, id, util::obj(json!({"response": "Declined"}))).await?;
+        tx.commit().await?;
     }
     Ok(SiteResponse::text(204, "text/plain", ""))
 }

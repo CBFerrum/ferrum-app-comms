@@ -48,10 +48,10 @@ export function CalendarList({ cals, hidden, sharedHidden, hideShared, failed }:
   const refreshNow = async (c: Cal) => {
     setRefreshing(c.id);
     try {
-      const r = await api.post<{ ok: boolean; result: string }>(`${CALENDAR}/subscriptions/${c.id}/refresh`);
+      await api.post<{ queued: boolean }>(`${CALENDAR}/subscriptions/${c.id}/refresh`, {}, { idempotencyKey: newKey() });
       refresh();
-      const said = r.ok ? t("{name} is up to date", { name: c.name }) : t("{name} could not be updated: {why}", { name: c.name, why: r.result });
-      toast(said, r.ok ? undefined : "error");
+      const said = t("{name} is being updated", { name: c.name });
+      toast(said);
       announce(said);
     } catch (e) {
       toast(t("Not updated: {e}", { e: errorMessage(e) }), "error");

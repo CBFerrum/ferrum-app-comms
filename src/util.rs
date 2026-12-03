@@ -389,6 +389,23 @@ pub async fn operate_keyed(k: &Kernel, ctx: &Ctx, capability: &str, input: Value
     k.invoke(ctx, ferrum_kernel::capability::Invocation::new(capability, input).key(key)).await
 }
 
+/// A param of an operation that holds a JSON object as text (a route's body passed whole).
+pub fn json_param(params: &Value, name: &str) -> Result<Map<String, Value>> {
+    match params.get(name) {
+        Some(Value::String(t)) => match serde_json::from_str(t) {
+            Ok(Value::Object(m)) => Ok(m),
+            _ => Err(Error::field(name, "a JSON object")),
+        },
+        Some(Value::Object(m)) => Ok(m.clone()),
+        _ => Err(Error::field(name, "is required")),
+    }
+}
+
+/// A param of an operation that names a record by its id.
+pub fn uuid_param(params: &Value, name: &str) -> Result<Uuid> {
+    params.get(name).and_then(Value::as_str).and_then(|v| v.trim().parse().ok()).ok_or_else(|| Error::field(name, "a record's id"))
+}
+
 pub fn ok(v: Value) -> SiteResponse {
     SiteResponse::json(200, &v)
 }

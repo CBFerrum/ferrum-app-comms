@@ -13,7 +13,7 @@ import { useNavigate, useParams, useSearchParams } from "react-router";
 import { Badge, Button, Input, Label, Skeleton, Textarea } from "@ferrum/kit/primitives";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@ferrum/kit/primitives";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@ferrum/kit/primitives";
-import { api, docPath, errorMessage, isolate, shell, t } from "@ferrum/client";
+import { api, docPath, errorMessage, isolate, shell, t, newKey } from "@ferrum/client";
 import { announce, cn, ListSkeleton, RichText, StatePanel, toast, useCanIntent, useDismiss, useLiveEntity } from "@ferrum/kit";
 import { meetLink, meetPath, openCall, useMeetAvailable } from "./lib/meet";
 import {
@@ -1016,7 +1016,7 @@ function FeedDialog({ onClose }: { onClose: () => void }) {
   const act = async (method: "POST" | "DELETE") => {
     setBusy(true);
     try {
-      const r = method === "POST" ? await api.post<{ url?: string; path?: string }>(`${CALENDAR}/feed`) : await api.del<{ active: boolean }>(`${CALENDAR}/feed`);
+      const r = method === "POST" ? await api.post<{ url?: string; path?: string }>(`${CALENDAR}/feed`, {}, { idempotencyKey: newKey() }) : await api.del<{ active: boolean }>(`${CALENDAR}/feed`, { idempotencyKey: newKey() });
       const got = method === "POST" ? ((r as { url?: string; path?: string }).url ?? new URL((r as { path?: string }).path ?? "", location.origin).href) : null;
       setUrl(got);
       void state.refetch();
@@ -1087,7 +1087,7 @@ function HoursDialog({ current, missing, first, onClose, onSaved }: { current?: 
     setBusy(true);
     setProblem(null);
     try {
-      await api.put(`${CALENDAR}/hours`, { days: h.days, from: h.from, to: h.to, timezone: h.timezone || null, away_from: h.away_from || null, away_to: h.away_to || null, away_decline: !!h.away_decline && !!h.away_from, away_message: h.away_message || null });
+      await api.put(`${CALENDAR}/hours`, { days: h.days, from: h.from, to: h.to, timezone: h.timezone || null, away_from: h.away_from || null, away_to: h.away_to || null, away_decline: !!h.away_decline && !!h.away_from, away_message: h.away_message || null }, { idempotencyKey: newKey() });
       onSaved();
       onClose();
       toast(t("Working hours saved"));
@@ -1251,7 +1251,7 @@ function OccurrenceDialog({ o, onClose, onChanged, onEdit, onDelete }: { o: Occu
     setBusy(true);
     setProblem(null);
     try {
-      await api.post(`${CALENDAR}/events/${o.event}/rsvp`, { response: r, note: note.trim() });
+      await api.post(`${CALENDAR}/events/${o.event}/rsvp`, { response: r, note: note.trim() }, { idempotencyKey: newKey() });
       setResponse(r);
       setNote("");
       onChanged();
@@ -1440,7 +1440,7 @@ function ProposeTime({ o, by, onSent }: { o: Occurrence; by: string | null | und
     setBusy(true);
     setProblem(null);
     try {
-      await api.post(`${CALENDAR}/events/${o.event}/propose`, { start: a.toISOString(), end: z.toISOString(), note: note.trim() || undefined, ...(o.recurring ? { occurrence: o.start } : {}) });
+      await api.post(`${CALENDAR}/events/${o.event}/propose`, { start: a.toISOString(), end: z.toISOString(), note: note.trim() || undefined, ...(o.recurring ? { occurrence: o.start } : {}) }, { idempotencyKey: newKey() });
       const said = t("Your proposal was sent to {by}. Nothing moves unless they accept it.", { by: by || t("the organizer") });
       toast(said);
       announce(said);
@@ -1491,7 +1491,7 @@ function Proposals({ o, list, onDone }: { o: Occurrence; list: Proposal[]; onDon
   const decide = async (p: Proposal, action: "accept" | "decline") => {
     setBusy(p.id + action);
     try {
-      await api.post(`${CALENDAR}/events/${o.event}/proposals/${p.id}`, { action });
+      await api.post(`${CALENDAR}/events/${o.event}/proposals/${p.id}`, { action }, { idempotencyKey: newKey() });
       const who = p.name || p.email;
       const said = action === "accept" ? t("Moved to {when}. Your guests are told.", { when: at(p.start) }) : t("{who} is told the time stays.", { who });
       toast(said);
