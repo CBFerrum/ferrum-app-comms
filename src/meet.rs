@@ -214,8 +214,9 @@ async fn join(k: &Kernel, ctx: &Ctx, server: &Server, kind: &str, id: Uuid) -> R
     // Each joining is its own participant, so a person can be in from two devices.
     let identity = format!("{}.{}", ctx.user.simple(), hex::encode(rand::random::<[u8; 4]>()));
     let token = token(k, server, &identity, &name, &room, chrono::Utc::now().timestamp()).await?;
+    let dial_in = crate::phone_media::dial_in(k, ctx.tenant, &room).await?;
     Ok(
-        json!({"url": server.url, "token": token, "title": title, "guest_path": guest_path, "identity": identity, "meeting": meeting, "host": host, "recording_by": recording_by, "lobby": lobby.flatten().unwrap_or_else(|| "Off".into())}),
+        json!({"url": server.url, "token": token, "title": title, "guest_path": guest_path, "identity": identity, "meeting": meeting, "host": host, "recording_by": recording_by, "lobby": lobby.flatten().unwrap_or_else(|| "Off".into()), "dial_in": dial_in}),
     )
 }
 

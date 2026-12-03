@@ -124,3 +124,24 @@
         completion: "Queued with this receipt; the phone server ends the call within seconds, tried again when it cannot be reached"
         returns: {type: object, properties: {queued: {type: boolean}}}
         agent: {money: false, destructive: false, decides: false}
+    - name: record
+      label: Record
+      permission: read
+      params:
+        - {name: told, label: I told them, type: check, description: "That you told the other party the call is recorded; needed when the line plays no notice"}
+      contract:
+        effect: external_effect
+        unknown_outcome: reconcile
+        completion: "Recording starts after the notice played or the person said they told the other party; it is kept for the line's days, then deleted"
+        compensate_with: stop_recording
+        returns: {type: object, properties: {queued: {type: boolean}}}
+        agent: {money: false, destructive: false, decides: true}
+    - name: stop_recording
+      label: Stop Recording
+      permission: read
+      contract:
+        effect: external_effect
+        unknown_outcome: reconcile
+        completion: "Queued with this receipt; the recording stops within seconds and what was recorded is kept"
+        returns: {type: object, properties: {queued: {type: boolean}}}
+        agent: {money: false, destructive: false, decides: false}

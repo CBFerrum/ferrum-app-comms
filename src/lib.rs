@@ -96,6 +96,10 @@ pub fn register(hooks: &mut HookRegistry) {
     hooks.add_job_handler(Arc::new(phone::Unanswered));
     hooks.add_job_handler(Arc::new(phone::Dial));
     hooks.add_companion("sip", Arc::new(sip::Service));
+    hooks.add_job_handler(Arc::new(phone_media::Record));
+    hooks.add_job_handler(Arc::new(phone_media::Stop));
+    hooks.add_job_handler(Arc::new(phone_media::Due));
+    hooks.add_personal_held(Arc::new(phone_media::CallRecordings));
     // The programs beside the server whose files Comms renders as they start (`ferrum task render service:<name>`).
     hooks.add_companion("meet", Arc::new(meet::Service));
     hooks.add_companion("mail", Arc::new(hosted::Service));
@@ -129,6 +133,7 @@ pub async fn maintenance_with(k: &Kernel, tenant: Uuid, mailboxes: &dyn MailboxC
         ("meeting removals", hosts::purge(k, tenant).await.map(|n| n as usize)),
         ("meeting knocks", lobby::purge(k, tenant).await.map(|n| n as usize)),
         ("hosted mail", hosted::reconcile_due(k, tenant).await.map(|_| 0)),
+        ("phone recordings and dial-in", phone_media::upkeep(k, tenant).await),
         ("purge", purge(k, tenant).await),
     ];
     for (step, outcome) in steps {
@@ -161,6 +166,12 @@ async fn purge(k: &Kernel, tenant: Uuid) -> Result<usize> {
 #[doc(hidden)]
 pub async fn apply_calendar_mail(k: &Kernel, tenant: Uuid, me: &str, from: &str, text: &str) -> Result<&'static str> {
     itip::apply(k, tenant, me, from, text).await.map(|a| a.word())
+}
+
+/// Phone's step of upkeep alone (recordings whose time is over, dial-in PINs and rules). For tests.
+#[doc(hidden)]
+pub async fn phone_upkeep(k: &Kernel, tenant: Uuid) -> Result<usize> {
+    phone_media::upkeep(k, tenant).await
 }
 
 /// Signs in to the mail server's administration as hosted mail does (the administrator's password from the environment,
@@ -259,6 +270,9 @@ mod tests {
                 ("FERRUM_MEET_REDIS", "live", None),
                 ("FERRUM_SIP_ENABLED", "live", None),
                 ("FERRUM_MEET_INGRESS", "live", None),
+                ("FERRUM_CALL_RECORDINGS_BUCKET", "live", None),
+                ("FERRUM_CALL_RECORDINGS_ENDPOINT", "live", None),
+                ("FERRUM_CALL_RECORDINGS_REGION", "live", None),
             ]
         );
         let defaults: Vec<_> = m.operator_settings.iter().filter(|s| !s.default.is_empty()).map(|s| (s.key.as_str(), s.default.as_str())).collect();
