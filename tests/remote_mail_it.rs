@@ -125,19 +125,13 @@ fn sent_mail_goes_by_the_connection_with_its_headers() {
 fn routes_do_not_take_personal_mail() {
     run(async {
         let w = World::new("mail-routes").await;
-        // An app took mail to this address (a route); a person's own mailbox is not the app's to take.
-        let mut tx = w.k.db.tenant_tx(w.ws.tenant).await.unwrap();
-        let route = ferrum_app_comms::routes::register(
-            &w.k,
-            &mut tx,
-            w.ws.tenant,
-            &ferrum_app_comms::routes::Registration { app: "booker", address: "ann@gmail.example", keep_in_mailbox: false },
-        )
-        .await;
-        tx.commit().await.unwrap();
-        let _ = route;
-        w.provider.state.lock().unwrap().mail.push(("m1".into(), raw("route-1", "client@customer.example", "ann@gmail.example", "Personal")));
+        // A route takes mail to this address (as an app's would); a person's own mailbox is not the route's to take.
         mailbox(&w, false).await;
+        let sys = Ctx::system(w.ws.tenant, w.k.registry.schema(w.ws.tenant).await.unwrap());
+        let route =
+            json!({"channel": "Email", "address": "annfalse@gmail.example", "target_entity": "CalendarTask", "operation": "create", "keep_in_mailbox": false});
+        w.k.insert(&sys, "InboundRoute", obj(route)).await.expect("a route on the mailbox's address");
+        w.provider.state.lock().unwrap().mail.push(("m1".into(), raw("route-1", "client@customer.example", "annfalse@gmail.example", "Personal")));
         round(&w).await;
         let hidden: bool = {
             let mut tx = w.k.db.tenant_tx(w.ws.tenant).await.unwrap();
@@ -152,6 +146,8 @@ fn routes_do_not_take_personal_mail() {
             v
         };
         assert!(!hidden, "kept in her mail, taken by no app");
+        let tasks: i64 = w.scalar("select count(*) from e_calendar_task where tenant_id = $1 and $2::uuid is not null", Uuid::nil()).await;
+        assert_eq!(tasks, 0, "the route made nothing of it");
     });
 }
 
