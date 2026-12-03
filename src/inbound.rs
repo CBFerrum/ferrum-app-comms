@@ -345,12 +345,20 @@ async fn store(k: &Kernel, ctx: &Ctx, raw: &[u8], truncated: bool, account: Opti
     // Attachments go to the platform's file storage first: if it is unavailable the message is
     // not stored either and comes again (the poller does not move on, providers retry webhooks).
     // The communication's hook then attaches them to its record.
+    // One the malware scan refuses is not kept, and the message says so (S7-X3); any other failure to store fails the
+    // message as before. The scan's refusal is told by the platform's own code, never by its words.
     let mut attachments = Vec::new();
+    let mut refused: Vec<String> = Vec::new();
     for a in mail.attachments.iter().filter(|a| a.data.len() <= util::MAX_ATTACHMENTS) {
         let ctype = util::content_type(&a.content_type);
-        let mut stored = k.store_file(ctx, None, &a.file_name, &ctype, &a.data).await?;
-        stored["content_type"] = json!(ctype);
-        attachments.push(stored);
+        match k.store_file(ctx, None, &a.file_name, &ctype, &a.data).await {
+            Ok(mut stored) => {
+                stored["content_type"] = json!(ctype);
+                attachments.push(stored);
+            }
+            Err(Error::Refused { code: "malware_found", .. }) => refused.push(util::refused_note(&a.file_name, util::SCAN_REFUSED)),
+            Err(e) => return Err(e),
+        }
     }
     // Stored attachments belong to the message: unless it is created, they leave storage again.
     let stored: Vec<Uuid> = attachments.iter().filter_map(|a| a.get("id")?.as_str()?.parse().ok()).collect();
@@ -412,6 +420,13 @@ async fn store(k: &Kernel, ctx: &Ctx, raw: &[u8], truncated: bool, account: Opti
         } else {
             (mail.html.as_deref().map(|h| util::cut(h, MAX_BODY_CHARS)), text)
         };
+        // A note for each attachment not kept, after the message's own words.
+        let mut html = html.unwrap_or_else(|| mail_parser::decoders::html::text_to_html(&text));
+        let mut text = text;
+        for note in &refused {
+            html.push_str(&format!("<p>{}</p>", util::html_escape(note)));
+            text.push_str(&format!("\n\n{note}"));
+        }
         let sender = mail.from.as_ref().map(|f| util::cut(&f.1, 320));
         // A filed message the person sent themselves.
         let sent = record.is_some() && sender.as_deref() == Some(ctx.email.to_lowercase().as_str());
@@ -428,9 +443,10 @@ async fn store(k: &Kernel, ctx: &Ctx, raw: &[u8], truncated: bool, account: Opti
             "sender_name": mail.from.as_ref().and_then(|f| f.0.as_deref()).map(|n| util::clean_line(n, 200)),
             "recipients": util::cut(&mail.to.join(", "), 100_000),
             "cc": util::cut(&mail.cc.join(", "), 100_000),
-            "content": html.unwrap_or_else(|| mail_parser::decoders::html::text_to_html(&text)),
+            "content": html,
             "text_content": text,
             "attachments": attachments,
+            "attachments_refused": refused.len(),
             "reference_entity": reference.as_ref().map(|r| r.0.clone()),
             "reference_id": reference.as_ref().map(|r| r.1.clone()),
             "message_id": message_id,

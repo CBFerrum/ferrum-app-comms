@@ -185,6 +185,7 @@
     - {name: content, type: text, description: "HTML, stored as written or received; displayed sanitized"}
     - {name: text_content, type: text, label: Plain Text}
     - {name: attachments, type: json, description: "[{id, file_name, content_type, size, url}]: files from /api/files"}
+    - {name: attachments_refused, type: int, read_only: true, no_copy: true, description: "Attachments of a received message that were not kept because the malware scan refused them; the message says which"}
     - {name: reference_entity, type: data, in_filter: true}
     - {name: reference_id, type: data, in_filter: true}
     - {name: reply_to, type: link, to: Communication, on_delete: set_null, description: The communication this one answers (threads the mail)}

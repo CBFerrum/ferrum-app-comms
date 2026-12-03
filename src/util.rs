@@ -389,6 +389,16 @@ pub async fn operate_keyed(k: &Kernel, ctx: &Ctx, capability: &str, input: Value
     k.invoke(ctx, ferrum_kernel::capability::Invocation::new(capability, input).key(key)).await
 }
 
+/// Why an attachment of a received message was not kept, when the malware scan refused it.
+pub const SCAN_REFUSED: &str = "it did not pass the virus scan";
+
+/// The note a received message carries for an attachment not kept (the words of message template
+/// `comms.attachment_refused`).
+pub fn refused_note(file_name: &str, why: &str) -> String {
+    let name = clean_line(file_name, 200);
+    format!("An attachment of this message was not kept: {} ({why}).", if name.is_empty() { "attachment" } else { name.as_str() })
+}
+
 /// A param of an operation that holds a JSON object as text (a route's body passed whole).
 pub fn json_param(params: &Value, name: &str) -> Result<Map<String, Value>> {
     match params.get(name) {

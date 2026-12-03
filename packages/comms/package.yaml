@@ -88,3 +88,14 @@ events:
   - {name: calendar_busy_changed, label: A person's busy times changed from outside, entity: Calendar,
      payload: {type: object, required: [owner, from, to], properties: {owner: {type: string}, from: {type: string}, to: {type: string}}}}
 plain_tables: [comms_calendar_link, comms_calendar_cursor]
+# The note a received message carries for an attachment the malware scan refused (src/inbound.rs, S7-X3).
+messages:
+  - key: comms.attachment_refused
+    label: "In a received message: an attachment that was not kept"
+    entity: Communication
+    category: operational
+    channels: [inapp]
+    values: [file_name, why]
+    languages:
+      en:
+        inapp: {title: "An attachment of this message was not kept: {{ values.file_name }} ({{ values.why }})."}
