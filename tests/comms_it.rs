@@ -23,6 +23,8 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use uuid::Uuid;
 
+#[path = "comms_it/agent.rs"]
+mod agent;
 #[path = "comms_it/chat_ops.rs"]
 mod chat_ops;
 #[path = "comms_it/headers.rs"]
@@ -1697,6 +1699,7 @@ BEGIN:VEVENT\r\nUID:ext-2@example.com\r\nSUMMARY:Holiday\r\nDTSTART;VALUE=DATE:2
     tasks::calendar_tasks(&t, &admin, &users).await;
     holidays::holiday_calendars(&t, &users).await;
     chat_ops::chat_routes(&t, &users).await;
+    agent::agent_classes(&t, &admin).await;
     spam::account_spam(&t, &users).await;
 
     // ───────────── the email report's days are the workspace's ─────────────

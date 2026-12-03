@@ -72,3 +72,7 @@ roles:
       - {entity: ChatStatus, read: true, write: true, delete: true}
       - {entity: ChatWebhook, read: true, write: true, create: true, delete: true}
 export_tables: [comms_reminder_log, comms_meeting, comms_mail_route, comms_mail_filing, comms_meeting_denied, comms_meeting_knock]
+# Every table the package's SQL creates, for what an agent's call of an operation is (AG-4): none holds money.
+plain_tables: [comms_reminder_log, comms_meeting, comms_attendance, comms_transcript, comms_recording, comms_dav_name, comms_calendar_hours,
+               comms_event_proposal, comms_mail_cursor, comms_mail_notice, comms_mail_sync, comms_mail_sender, comms_mail_route, comms_mail_filing,
+               comms_meeting_denied, comms_meeting_knock]

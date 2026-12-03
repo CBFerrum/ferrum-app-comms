@@ -1,6 +1,7 @@
 - name: CommsSettings
   label: Communication Settings
   kind: settings
+  agent: {money: false, decides: true, sends: false}
   module: communication
   fields:
     - {name: public_url, type: url, label: Public URL, description: "Address this server is reached at from the internet (e.g. https://erp.example.com); used in unsubscribe links, inbound webhook and calendar feed URLs"}
@@ -13,6 +14,7 @@
       label: Sync Mailboxes
       permission: write
       contract:
+        agent: {money: false, destructive: false, decides: false}
         effect: external_effect
         unknown_outcome: reconcile
         completion: The hosted mailboxes follow the people and the Mail Domain as of now; the answer counts what each step did and lists what failed, with its reason
@@ -22,6 +24,7 @@
   label: Hosted Mailbox
   label_plural: Hosted Mailboxes
   kind: master
+  agent: {money: false, decides: true, sends: false}
   module: communication
   title_field: email
   description: "A person's mailbox on the hosted mail server, kept in step with their account (Communication Settings: Mail Domain). Read-only: Ferrum maintains it."
@@ -38,6 +41,7 @@
   label: Shared Mailbox
   label_plural: Shared Mailboxes
   kind: master
+  agent: {money: false, decides: true, sends: false}
   module: communication
   title_field: address
   search_fields: [display_name]
@@ -59,6 +63,7 @@
 - name: EmailAccount
   label: Email Account
   kind: master
+  agent: {money: false, decides: [enable_outgoing, default_outgoing], sends: false}
   module: communication
   title_field: account_name
   search_fields: [email_address]
@@ -98,6 +103,7 @@
       permission: write
       confirm: "A new secret URL is created and the previous one stops working. Continue?"
       contract:
+        agent: {money: false, destructive: false, decides: true}
         effect: transactional_action
         completion: The account has a new secret inbound address and the one before no longer takes mail
         answer_once: {fields: [token, path, url], then: "Make a new address with New Inbound Webhook URL"}
@@ -113,6 +119,7 @@
 - name: Communication
   label: Communication
   kind: master
+  agent: {money: false, decides: false, sends: {field: status, waiting: [Queued], sending: [Sending], done: [Sent, Received], ended: [Withheld, Failed]}, external: [create]}
   module: communication
   title_field: subject
   search_fields: [sender, recipients]
@@ -166,6 +173,7 @@
       permission: write
       condition: "doc.status == 'Failed' || doc.status == 'Withheld'"
       contract:
+        agent: {money: false, destructive: false, decides: false}
         effect: transactional_action
         completion: The email is queued again with its attempts counted from none; it leaves after the commit, as any queued mail does
         returns: {type: object, properties: {status: {type: string}}}
@@ -174,6 +182,7 @@
       permission: write
       condition: "doc.direction == 'Received' && !doc.spam"
       contract:
+        agent: {money: false, destructive: false, decides: false}
         effect: transactional_action
         completion: The message is marked as spam and left out of lists
         compensate_with: not_spam
@@ -183,6 +192,7 @@
       permission: write
       condition: "doc.direction == 'Received' && doc.spam"
       contract:
+        agent: {money: false, destructive: false, decides: false}
         effect: transactional_action
         completion: The message is no longer marked as spam; apps that would have taken it were not given it
         compensate_with: report_spam
@@ -196,6 +206,7 @@
 - name: EmailTemplate
   label: Email Template
   kind: master
+  agent: {money: false, decides: false, sends: false}
   module: communication
   title_field: template_name
   description: "Subject and HTML body with {{ doc.field }} placeholders filled from the record a mail is sent from; values are HTML-escaped and missing fields render empty."
@@ -210,6 +221,7 @@
 - name: EmailGroup
   label: Email Group
   kind: master
+  agent: {money: false, decides: false, sends: false}
   module: communication
   title_field: group_name
   fields:
@@ -221,6 +233,7 @@
 - name: EmailGroupMember
   label: Email Group Member
   kind: master
+  agent: {money: false, decides: false, sends: false}
   module: communication
   title_field: email
   search_fields: [email, member_name]

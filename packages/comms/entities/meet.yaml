@@ -1,6 +1,7 @@
 - name: Meeting
   label: Meeting
   kind: master
+  agent: {money: false, decides: [recording_by, lobby], sends: false}
   module: communication
   title_field: room
   description: "A video meeting's own settings: one per call of a channel, an event or a room, made when a member first joins. Who is host is worked out from the channel, the event or the room, never kept here."
@@ -22,6 +23,7 @@
       params:
         - {name: identity, label: Participant, type: data, required: true, description: "The participant's identity in the call"}
       contract:
+        agent: {money: false, destructive: false, decides: false}
         effect: external_effect
         unknown_outcome: reconcile
         completion: Queued with this receipt; the meeting server mutes that person's microphone within seconds, tried again if it cannot be reached
@@ -33,6 +35,7 @@
       params:
         - {name: identity, label: Participant, type: data, required: true, description: "The participant's identity in the call"}
       contract:
+        agent: {money: false, destructive: true, decides: false}
         effect: external_effect
         unknown_outcome: reconcile
         completion: Queued with this receipt; the meeting server sends that person out of the call within seconds, tried again if it cannot be reached, and they get no new pass for six hours
@@ -42,6 +45,7 @@
       permission: read
       hidden: true
       contract:
+        agent: {money: false, destructive: true, decides: false}
         effect: external_effect
         unknown_outcome: reconcile
         completion: Queued with this receipt; the meeting server sends everyone out of the call within seconds, tried again if it cannot be reached
@@ -53,6 +57,7 @@
       params:
         - {name: by, label: Who, type: select, options: [Everyone, Hosts], required: true}
       contract:
+        agent: {money: false, destructive: false, decides: true}
         effect: transactional_action
         completion: Who may record is changed
         returns: {type: object, properties: {recording_by: {type: string}}}
@@ -64,6 +69,7 @@
       params:
         - {name: mode, label: Waiting room, type: select, options: [Off, Guests], required: true}
       contract:
+        agent: {money: false, destructive: false, decides: true}
         effect: transactional_action
         completion: The waiting room is on or off for this meeting
         returns: {type: object, properties: {lobby: {type: string}}}
@@ -74,6 +80,7 @@
       params:
         - {name: knock, label: Person waiting, type: data, required: true, description: "The id of the person waiting, as the list of people waiting gives it"}
       contract:
+        agent: {money: false, destructive: false, decides: true}
         effect: transactional_action
         completion: That person may collect one pass
         compensate_with: refuse
@@ -85,6 +92,7 @@
       params:
         - {name: knock, label: Person waiting, type: data, required: true, description: "The id of the person waiting, as the list of people waiting gives it"}
       contract:
+        agent: {money: false, destructive: false, decides: true}
         effect: transactional_action
         completion: That person is told they were not let in
         compensate_with: admit
@@ -99,6 +107,7 @@
         - {name: seats, label: Seats, type: text, description: "A JSON object: who (a user id, or a guest's identity without its last part) to a room number"}
         - {name: self_select, label: Let people choose, type: check}
       contract:
+        agent: {money: false, destructive: false, decides: false}
         effect: external_effect
         unknown_outcome: reconcile
         completion: The rooms are open with this receipt; people in the call are told within seconds
@@ -109,6 +118,7 @@
       permission: read
       hidden: true
       contract:
+        agent: {money: false, destructive: true, decides: false}
         effect: external_effect
         unknown_outcome: reconcile
         completion: The rooms are closing; everyone is told at once and the rooms are shut 30 seconds later
@@ -120,6 +130,7 @@
       params:
         - {name: text, label: Message, type: text, required: true, description: "Up to 500 characters, plain text"}
       contract:
+        agent: {money: false, destructive: false, decides: false}
         effect: external_effect
         unknown_outcome: reconcile
         completion: The message is kept with the meeting and every room is told to show it
