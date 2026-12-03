@@ -71,6 +71,7 @@ pub fn register(hooks: &mut HookRegistry) {
         .register("ChatStatus", Arc::new(chat::StatusHook))
         .register("ChatWebhook", Arc::new(chat::WebhookHook))
         .register("Meeting", Arc::new(hosts::MeetingHook))
+        .register("RecordMeeting", Arc::new(meetings::RecordMeetingHook))
         .register("CalendarEvent", Arc::new(calendar::EventHook))
         .register("CalendarTask", Arc::new(tasks::TaskHook))
         .register("HolidayCalendar", Arc::new(holidays::HolidayHook))

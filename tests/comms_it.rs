@@ -35,6 +35,8 @@ mod holidays;
 mod mail_out;
 #[path = "comms_it/meet_rooms.rs"]
 mod meet_rooms;
+#[path = "comms_it/record_meetings.rs"]
+mod record_meetings;
 #[path = "comms_it/spam.rs"]
 mod spam;
 #[path = "comms_it/tasks.rs"]
@@ -1584,6 +1586,7 @@ BEGIN:VEVENT\r\nUID:ext-2@example.com\r\nSUMMARY:Holiday\r\nDTSTART;VALUE=DATE:2
     refused(join(bob, "event", event_id).await, "invalid");
     livekit.refuse.store(false, std::sync::atomic::Ordering::SeqCst);
     app_meetings(&t, &users, &livekit).await;
+    record_meetings::record_meetings(&t, &users, &livekit).await;
     meet_hosts(&t, &users, &livekit).await;
     meet_rooms::meet_lobby(&t, &users).await;
     meet_rooms::meet_breakouts(&t, &users, &livekit).await;
@@ -1627,6 +1630,7 @@ BEGIN:VEVENT\r\nUID:ext-2@example.com\r\nSUMMARY:Holiday\r\nDTSTART;VALUE=DATE:2
     };
     none(ferrum_app_comms::meetings::create(&k, tenant, new_meeting(Uuid::new_v4(), alice.user)).await);
     assert!(matches!(ferrum_app_comms::meetings::available(&k, tenant).await, Err(ferrum_app_comms::meetings::MeetingError::NotConfigured)));
+    record_meetings::record_meetings_without_a_server(&t, &users).await;
 
     // ───────────── reports ─────────────
     let report = |ctx: &Ctx, name: &str| {

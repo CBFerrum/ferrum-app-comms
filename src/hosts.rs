@@ -242,6 +242,20 @@ impl JobHandler for MeetCommand {
                 Err(e) if gone(&e) => json!({"gone": true}),
                 Err(e) => return Err(e),
             },
+            // A meeting another app made for a record, ended (`comms.record_meeting.end`): the last attendance is read (a
+            // server that cannot be reached is tried again), then the room is closed, as `end` does for a Meeting.
+            "end_record" => {
+                let meeting: Uuid = p["meeting"].as_str().and_then(|m| m.parse().ok()).ok_or_else(|| Error::invalid("a meeting to end"))?;
+                match crate::meetings::record(k, job.tenant_id, &server, meeting).await {
+                    Err(e) if !gone(&e) => return Err(e),
+                    _ => {}
+                }
+                match call("DeleteRoom", json!({"room": room})).await {
+                    Ok(_) => json!({"ended": true}),
+                    Err(e) if gone(&e) => json!({"gone": true}),
+                    Err(e) => return Err(e),
+                }
+            }
             // Breakout rooms: a poke carries no instruction (browsers ask Comms what is true now); closing pokes every room,
             // waits half a minute so that people are back in the main room, then shuts the rooms of the plan.
             "poke" | "close" => {
