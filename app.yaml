@@ -96,6 +96,7 @@ contributes:
     - {id: chat, route: chat, title: Chat, description: Conversations with your team, icon: message-square, color: "#0891b2", roles: [Comms User, Comms Manager]}
     - {id: calendar, route: calendar, title: Calendar, description: Your events and meetings, icon: calendar, color: "#7c3aed", roles: [Comms User, Comms Manager]}
     - {id: meet, route: meet, title: Meet, description: Video meetings, icon: video, color: "#16a34a", compact: true, roles: [Comms User, Comms Manager]}
+    - {id: phone, route: phone, title: Phone, description: Calls on the workspace's lines, icon: phone, color: "#0d9488", compact: true, roles: [Comms User, Comms Manager]}
   shell.create:
     - {id: email, label: Email, path: mail/compose}
   # What Comms does for other apps (Ferrum docs/plan/apps-ui.md §11.3): `compose email`
@@ -106,6 +107,8 @@ contributes:
     - {id: compose, action: compose, type: email, path: mail/_intent/compose, title: Write an email}
     - {id: schedule, action: schedule, type: event, path: calendar/_intent/schedule, title: Schedule a meeting}
     - {id: share, action: share, type: record, path: chat/_intent/share, title: Share in Chat}
+    # A phone field's Call button: placed from the person's line, or the device's own phone when there is none.
+    - {id: call, action: call, type: phone, path: phone/_intent/call, title: Call}
   shell.sidepanel:
     - {id: chat, title: Chat, path: chat/_panel}
   # A channel opens in Chat (`/open/ChatChannel/{id}`: links, search results, notifications), a
@@ -116,6 +119,7 @@ contributes:
     - {id: message, entity: ChatMessage, path: "chat/m/{id}"}
     - {id: event, entity: CalendarEvent, path: "calendar/e/{id}"}
     - {id: task, entity: CalendarTask, path: "calendar/t/{id}"}
+    - {id: call, entity: PhoneCall, path: "phone/c/{id}"}
     # A new-mail notification opens the message (or the Inbox for several): not a record, a notice
     # the server keeps for that person (src/arrivals.rs).
     - {id: newmail, entity: MailMessage, path: "mail/n/{id}"}
