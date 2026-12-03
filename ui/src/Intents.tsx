@@ -8,7 +8,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useId, useState } from "react";
 import { Route, Routes } from "react-router";
-import { api, currentLanguage, docPath, errorMessage, shell, type IntentRequest, t, isolate } from "@ferrum/client";
+import { api, currentLanguage, docPath, errorMessage, newKey, shell, type IntentRequest, t, isolate } from "@ferrum/client";
 import { EmptyState, StatePanel, toast } from "@ferrum/kit";
 import { Button, Input, Label, Textarea } from "@ferrum/kit/primitives";
 import { useMe, usePeople } from "@ferrum/records";
@@ -235,7 +235,7 @@ export function ShareIntentPage() {
     try {
       // Markdown's brackets in a title would end the link early.
       const label = title.replace(/[[\]]/g, "");
-      await api.post(`${CHAT}/channels/${encodeURIComponent(channel)}/messages`, { body: `${note.trim() ? `${note.trim()}\n\n` : ""}[${label}](${link})` });
+      await api.post(`${CHAT}/channels/${encodeURIComponent(channel)}/messages`, { body: `${note.trim() ? `${note.trim()}\n\n` : ""}[${label}](${link})` }, { idempotencyKey: newKey() });
       shell().intent.done({ channel });
     } catch (err) {
       toast(errorMessage(err), "error");

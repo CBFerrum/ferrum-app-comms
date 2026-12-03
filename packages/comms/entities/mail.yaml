@@ -84,6 +84,7 @@
     - {name: imap_folder, type: data, label: IMAP Folder, default: INBOX}
     - {name: poll_interval_minutes, type: int, default: 5, min: 1, max: 1440}
     - {name: signature, type: text, description: HTML appended to mail sent from this account}
+    - {name: trust_spam_mark, type: check, label: Trust the Provider's Spam Mark, description: "Mail the provider marked as spam (X-Spam-Flag: YES, or X-Spam-Status starting with Yes) is kept as spam here"}
     - {name: append_to, type: data, label: Create Records Of, description: "Entity a new inbound thread creates, e.g. Lead or Ticket (replies attach to the original record)"}
     - {name: append_to_mapping, type: json, label: Field Mapping, description: "Target field → source (subject, sender, sender_name, content, text_content, received_at, account); empty = guess from field names"}
     - {name: inbound_token, type: secret, label: Inbound Webhook, read_only: true, description: "Set by the New Inbound Webhook URL action"}
@@ -104,7 +105,7 @@
   form:
     - {label: Account, fields: [account_name, email_address, display_name, company]}
     - {label: Sending (SMTP), fields: [enable_outgoing, default_outgoing, smtp_host, smtp_port, smtp_security, smtp_username, smtp_password, signature]}
-    - {label: Receiving (IMAP), fields: [enable_incoming, imap_host, imap_port, imap_security, imap_username, imap_password, imap_folder, poll_interval_minutes, inbound_token]}
+    - {label: Receiving (IMAP), fields: [enable_incoming, imap_host, imap_port, imap_security, imap_username, imap_password, imap_folder, poll_interval_minutes, trust_spam_mark, inbound_token]}
     - {label: New Threads, collapsible: true, fields: [append_to, append_to_mapping]}
     - {label: Status, collapsible: true, fields: [last_polled_at, last_poll_error, last_uid, uid_validity]}
   list: {columns: [account_name, email_address, enable_outgoing, enable_incoming], sort: account_name asc}
@@ -150,6 +151,7 @@
     - {name: ics, type: text, read_only: true, hidden: true, no_copy: true}
     - {name: headers, type: json, hidden: true, no_copy: true,
        description: "Outgoing: extra headers, given when it is made (by the app that queued it, or through the record's create by another app or an agent) and kept as given: {\"List-Unsubscribe\": \"<https://...>\"}. Through the create only List-Unsubscribe (<https://...> or <mailto:...> entries), List-Unsubscribe-Post, List-Id, Precedence and Auto-Submitted are kept, and Reply-To, In-Reply-To and References are moved into the fields that carry them; any other name is refused, and a value is one line of at most 998 bytes. Comms' own Rust API may also give Feedback-ID and X- names, on one line each. Received: what the message carried that apps thread and sort by, names in lower case, one line each, at most 12,000 characters: message-id, in-reply-to, references, reply-to, to, cc, delivered-to (and x-original-to, envelope-to), auto-submitted, precedence, list-id, list-unsubscribe, return-path, x-autoreply, x-autorespond, x-failed-recipients, content-type, any x-ferrum-* marker, authentication-results (the receiving server's own) and x-ferrum-auth (verified | unverified). Mail stored before 0.20 has none"}
+    - {name: spam, type: check, in_filter: true, description: "Kept as spam: left out of lists unless asked for, not handed to apps, makes no record"}
     - {name: importance, type: select, options: [Normal, High, Low], default: Normal, description: "Sent as the Importance and X-Priority headers; Normal sends neither"}
     - {name: request_receipt, type: check, description: "Asks the recipient's mail program for a read receipt, to the sender's own address"}
     - {name: reply_to_address, type: data, max_length: 320, hidden: true, no_copy: true, description: "Reply-To of an outgoing message (one address, `a@x.test` or `Name <a@x.test>`), given when it is made; it does not change after"}
@@ -167,6 +169,24 @@
         effect: transactional_action
         completion: The email is queued again with its attempts counted from none; it leaves after the commit, as any queued mail does
         returns: {type: object, properties: {status: {type: string}}}
+    - name: report_spam
+      label: Report Spam
+      permission: write
+      condition: "doc.direction == 'Received' && !doc.spam"
+      contract:
+        effect: transactional_action
+        completion: The message is marked as spam and left out of lists
+        compensate_with: not_spam
+        returns: {type: object, properties: {id: {type: string, format: uuid, x-ferrum-link: Communication}, spam: {type: boolean}, sender: {type: [string, "null"]}}}
+    - name: not_spam
+      label: Not Spam
+      permission: write
+      condition: "doc.direction == 'Received' && doc.spam"
+      contract:
+        effect: transactional_action
+        completion: The message is no longer marked as spam; apps that would have taken it were not given it
+        compensate_with: report_spam
+        returns: {type: object, properties: {id: {type: string, format: uuid, x-ferrum-link: Communication}, spam: {type: boolean}, note: {type: string}}}
   form:
     - {label: Message, fields: [channel, direction, status, communication_date, email_account, sender, sender_name, recipients, cc, bcc, subject, content, text_content, attachments, importance, request_receipt]}
     - {label: Linked To, fields: [reference_entity, reference_id, reply_to, seen]}

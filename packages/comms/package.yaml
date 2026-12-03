@@ -37,6 +37,8 @@ roles:
       - {entity: CalendarTask, read: true, write: true, create: true, delete: true, if_owner: true}
       # The channels they are in and those channels' messages (what chat's operations act on; also their search and agent).
       - {entity: ChatChannel, read: true, create: true, via: members.member}
+      # A public channel is for everyone to read and join (the screen lists it too); a private or direct one only for its members.
+      - {entity: ChatChannel, read: true, where: {channel_type: [Public]}}
       - {entity: ChatMessage, read: true, via: channel.members.member}
       # Everyone who chats sees everyone's status (its purpose); each person sets only their own.
       - {entity: ChatStatus, read: true}

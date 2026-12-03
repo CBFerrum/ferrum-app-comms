@@ -21,7 +21,7 @@ use crate::itip;
 use crate::{hosted, util};
 use async_trait::async_trait;
 use chrono::{DateTime, TimeZone, Utc};
-use ferrum_kernel::{Error, Kernel, Result, notify};
+use ferrum_kernel::{Error, Kernel, Result, Tx, notify};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -149,6 +149,16 @@ pub(crate) struct Senders {
 }
 
 impl Senders {
+    /// The workspace's list, in the caller's transaction.
+    pub(crate) async fn load(tx: &mut Tx, tenant: Uuid) -> Result<Senders> {
+        let rows: Vec<(String, String)> =
+            sqlx::query_as("select sender, kind from comms_mail_sender where tenant_id = $1").bind(tenant).fetch_all(&mut **tx).await?;
+        Ok(Senders {
+            allow: rows.iter().filter(|s| s.1 == "allow").map(|s| s.0.clone()).collect(),
+            block: rows.iter().filter(|s| s.1 == "block").map(|s| s.0.clone()).collect(),
+        })
+    }
+
     /// Whether mail from `email` is blocked (`Some(true)`) or allowed (`Some(false)`): the address
     /// itself decides first, then its domain and the domains above it, nearest first.
     pub(crate) fn verdict(&self, email: &str) -> Option<bool> {
@@ -531,13 +541,8 @@ pub async fn run(k: &Kernel, tenant: Uuid, budget: Duration) -> Result<usize> {
     .bind(tenant)
     .fetch_all(&mut *tx)
     .await?;
-    let senders: Vec<(String, String)> =
-        sqlx::query_as("select sender, kind from comms_mail_sender where tenant_id = $1").bind(tenant).fetch_all(&mut *tx).await?;
+    let senders = Senders::load(&mut tx, tenant).await?;
     tx.commit().await?;
-    let senders = Senders {
-        allow: senders.iter().filter(|s| s.1 == "allow").map(|s| s.0.clone()).collect(),
-        block: senders.iter().filter(|s| s.1 == "block").map(|s| s.0.clone()).collect(),
-    };
     let mut looked = 0;
     for (mailbox, user, email, account, state, notify, blob, failures, known, filing) in rows {
         if started.elapsed() >= budget {

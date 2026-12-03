@@ -33,10 +33,79 @@
       params:
         - {name: body, label: Message, type: text, required: true, description: "Markdown, at most 4096 bytes; <@address> mentions a member"}
         - {name: parent, label: Thread, type: link, to: ChatMessage, description: "A message of this channel to answer in its thread"}
+        - {name: mentions, label: Mentioned, type: list, of: data, max_items: 50, description: "Addresses of members to tell besides those the text names with <@address>"}
+        - {name: attachments, label: Files, type: list, max_items: 20, fields: [{name: id, label: File, type: data, required: true, description: "A file stored with /api/files that the caller may read"}]}
       contract:
         effect: transactional_action
         completion: The message is in the channel; its members' open pages and notifications were told
         returns: {type: object, properties: {id: {type: string, format: uuid, x-ferrum-link: ChatMessage}, channel: {type: string, format: uuid, x-ferrum-link: ChatChannel}, posted_at: {type: string}}}
+    # What Chat's routes do to a channel, as operations (the routes invoke them; a member's agent calls them the same way).
+    - name: update_settings
+      label: Change Channel Settings
+      permission: read
+      hidden: true
+      params:
+        - {name: name, label: Name, type: data}
+        - {name: topic, label: Topic, type: text, description: "Empty clears the topic"}
+        - {name: archived, label: Archived, type: check}
+        - {name: type, label: Kind, type: select, options: [Public, Private]}
+        - {name: post_policy, label: Who starts posts, type: select, options: [Members, Owners]}
+      contract:
+        effect: transactional_action
+        completion: The channel has the settings given (what was not given is as it was) and its members' open pages were told; only an owner or a chat administrator may
+        returns: {type: object, properties: {id: {type: string, format: uuid, x-ferrum-link: ChatChannel}}}
+    - name: change_members
+      label: Change Members
+      permission: read
+      hidden: true
+      params:
+        - {name: add, label: Add, type: list, of: data, max_items: 200}
+        - {name: remove, label: Remove, type: list, of: data, max_items: 200}
+        - {name: promote, label: Make owners, type: list, of: data, max_items: 200}
+        - {name: demote, label: Make members, type: list, of: data, max_items: 200}
+      contract:
+        effect: transactional_action
+        completion: The people named are added, removed, promoted or demoted, those added and removed were told, and the channel still has an owner; only an owner or a chat administrator may
+        returns: {type: object, properties: {id: {type: string, format: uuid, x-ferrum-link: ChatChannel}}}
+    - name: join
+      label: Join
+      permission: read
+      hidden: true
+      contract:
+        effect: transactional_action
+        completion: The caller is a member of the public channel, with nothing unread from before
+        compensate_with: leave
+        returns: {type: object, properties: {id: {type: string, format: uuid, x-ferrum-link: ChatChannel}}}
+    - name: leave
+      label: Leave
+      permission: read
+      hidden: true
+      contract:
+        effect: transactional_action
+        completion: The caller is no longer a member (the last owner hands ownership to the next member) and the others were told
+        compensate_with: join
+        returns: {type: object, properties: {left: {type: string, format: uuid, x-ferrum-link: ChatChannel}}}
+    - name: mark_read
+      label: Mark Read
+      permission: read
+      hidden: true
+      params:
+        - {name: at, label: Read up to, type: data, description: "An RFC 3339 time; the marker only moves forward. Empty: now"}
+        - {name: unread_from, label: Unread from, type: link, to: ChatMessage, description: "A message of this channel: the marker moves back to just before it"}
+      contract:
+        effect: transactional_action
+        completion: The caller's read marker in the channel is moved
+        returns: {type: object, properties: {channel: {type: string, format: uuid, x-ferrum-link: ChatChannel}, last_read_at: {type: string}}}
+    - name: set_notify
+      label: Set Notifications
+      permission: read
+      hidden: true
+      params:
+        - {name: level, label: Level, type: select, options: [All, Mentions, Nothing], description: "Empty: what the channel's kind suggests"}
+      contract:
+        effect: transactional_action
+        completion: How loud the channel is for the caller is changed
+        returns: {type: object, properties: {channel: {type: string, format: uuid, x-ferrum-link: ChatChannel}, notify_level: {type: [string, "null"]}}}
 
 - name: ChatMessage
   label: Chat Message
@@ -104,6 +173,25 @@
         completion: The message is no longer pinned and the channel's members were told
         compensate_with: pin
         returns: {type: object, properties: {id: {type: string, format: uuid, x-ferrum-link: ChatMessage}, pinned_at: {type: [string, "null"]}}}
+    - name: edit
+      label: Edit
+      permission: read
+      hidden: true
+      params:
+        - {name: body, label: Message, type: text, required: true, description: "Markdown, at most 4096 bytes"}
+      contract:
+        effect: transactional_action
+        completion: The message has the new text, is marked edited, and the channel's members were told; only its sender may
+        returns: {type: object, properties: {id: {type: string, format: uuid, x-ferrum-link: ChatMessage}}}
+    - name: retract
+      label: Delete Message
+      permission: read
+      hidden: true
+      confirm: "The text and files of the message are erased. Continue?"
+      contract:
+        effect: transactional_action
+        completion: The text and files are erased and the message stays as deleted so its thread keeps its shape; the channel's members were told; its sender, a channel owner or a chat administrator may
+        returns: {type: object, properties: {id: {type: string, format: uuid, x-ferrum-link: ChatMessage}, deleted: {type: boolean}}}
 
 - name: ChatStatus
   label: Chat Status

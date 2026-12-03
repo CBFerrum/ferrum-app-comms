@@ -54,6 +54,8 @@ pub struct ParsedMail {
     pub automatic: bool,
     /// What apps need to thread mail and tell noise from people (see [`received_headers`]).
     pub headers: BTreeMap<String, String>,
+    /// The provider's own spam mark: `X-Spam-Flag: YES`, or an `X-Spam-Status` that starts with Yes.
+    pub spam_marked: bool,
 }
 
 /// Headers kept as they came (first occurrence), besides the ones kept in their own form below. No `x-ferrum-` name is
@@ -217,6 +219,7 @@ pub fn parse_mime(raw: &[u8]) -> Result<ParsedMail> {
         attachments,
         automatic,
         headers: BTreeMap::new(),
+        spam_marked: raw_header("X-Spam-Flag").is_some_and(|v| v == "yes") || raw_header("X-Spam-Status").is_some_and(|v| v.starts_with("yes")),
     };
     parsed.headers = received_headers(&msg, &parsed);
     Ok(parsed)
@@ -372,9 +375,23 @@ async fn store(k: &Kernel, ctx: &Ctx, raw: &[u8], truncated: bool, account: Opti
         if let Some((e, r)) = record {
             reference = Some((e.to_string(), r.to_string()));
         }
+        // Mail through an account is judged by the workspace's list of senders (one place to block one), and by the provider's
+        // mark where the account trusts it. A person's own filing of a message is never judged. Spam is kept and marked, not
+        // dropped: no app takes it and no record is made of it.
+        let spam = match account.filter(|_| record.is_none()) {
+            Some(account) => {
+                let senders = crate::arrivals::Senders::load(&mut tx, tenant).await?;
+                match mail.from.as_ref().and_then(|f| senders.verdict(&f.1)) {
+                    Some(blocked) => blocked,
+                    None => account.trust_spam_mark && mail.spam_marked,
+                }
+            }
+            None => false,
+        };
         // Apps that registered an address this message is for take it (after it is stored); then no record is made of it here.
-        let taken = if account.is_some() && record.is_none() { crate::routes::matching(&mut tx, tenant, &mail).await? } else { vec![] };
+        let taken = if account.is_some() && record.is_none() && !spam { crate::routes::matching(&mut tx, tenant, &mail).await? } else { vec![] };
         if parent.is_none()
+            && !spam
             && let Some(account) = account.filter(|a| a.append_to.is_some())
             && !mail.automatic
             && taken.is_empty()
@@ -422,6 +439,7 @@ async fn store(k: &Kernel, ctx: &Ctx, raw: &[u8], truncated: bool, account: Opti
             "thread_key": util::cut(&thread_key, 500),
             "headers": if mail.headers.is_empty() { Value::Null } else { json!(mail.headers) },
             "seen": record.is_some(),
+            "spam": spam,
         });
         match k.insert_tx(ctx, &mut tx, "Communication", util::obj(doc)).await {
             Ok(_) => {}
@@ -445,6 +463,7 @@ async fn store(k: &Kernel, ctx: &Ctx, raw: &[u8], truncated: bool, account: Opti
         }
         if let Some((_, _, _, Some(user))) = &parent
             && !sent
+            && !spam
             && *user != ctx.user
         {
             let who = mail.from.as_ref().map(|f| f.0.clone().unwrap_or_else(|| f.1.clone())).unwrap_or_default();

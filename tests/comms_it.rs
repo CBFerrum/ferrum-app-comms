@@ -23,12 +23,16 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use uuid::Uuid;
 
+#[path = "comms_it/chat_ops.rs"]
+mod chat_ops;
 #[path = "comms_it/headers.rs"]
 mod headers;
 #[path = "comms_it/holidays.rs"]
 mod holidays;
 #[path = "comms_it/meet_rooms.rs"]
 mod meet_rooms;
+#[path = "comms_it/spam.rs"]
+mod spam;
 #[path = "comms_it/tasks.rs"]
 mod tasks;
 
@@ -1692,6 +1696,8 @@ BEGIN:VEVENT\r\nUID:ext-2@example.com\r\nSUMMARY:Holiday\r\nDTSTART;VALUE=DATE:2
     mail_sockets(&t, mgr, &smtp, port).await;
     tasks::calendar_tasks(&t, &admin, &users).await;
     holidays::holiday_calendars(&t, &users).await;
+    chat_ops::chat_routes(&t, &users).await;
+    spam::account_spam(&t, &users).await;
 
     // ───────────── the email report's days are the workspace's ─────────────
     // No clock is set: the workspace moves to a zone whose day is not UTC's now (Pago Pago before 10:00 UTC, Kiritimati

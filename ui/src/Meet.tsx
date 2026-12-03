@@ -30,7 +30,7 @@ import { Button } from "@ferrum/kit/primitives";
 import { Input } from "@ferrum/kit/primitives";
 import { Label } from "@ferrum/kit/primitives";
 import { Skeleton } from "@ferrum/kit/primitives";
-import { ApiError, api, errorMessage, shell, t as tr, isolate } from "@ferrum/client";
+import { ApiError, api, errorMessage, newKey, shell, t as tr, isolate } from "@ferrum/client";
 import { CHAT } from "./lib/chat";
 import { MEET, guestState, mediaProblem, meetLink, notSetUp, useMeetAvailable, useMeetRecordings, type MeetKind, type MeetPass } from "./lib/meet";
 import { CallTools } from "./CallTools";
@@ -431,7 +431,7 @@ function Announce({ channel }: { channel: string }) {
     done.current = true;
     if (room.remoteParticipants.size > 0) return;
     // Someone reading a public channel they have not joined cannot post: the call goes on.
-    api.post(`${CHAT}/channels/${channel}/messages`, { body: `📞 Started a call. [Join the call](/meet/channel/${channel})` }).catch(() => undefined);
+    api.post(`${CHAT}/channels/${channel}/messages`, { body: `📞 Started a call. [Join the call](/meet/channel/${channel})` }, { idempotencyKey: newKey() }).catch(() => undefined);
   }, [state, room, channel]);
   return null;
 }

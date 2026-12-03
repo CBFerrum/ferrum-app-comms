@@ -10,7 +10,7 @@ import { useNavigate } from "react-router";
 import { Badge, Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, Input, Label, Textarea } from "@ferrum/kit/primitives";
 import { cn, confirmDialog, FormSkeleton, TabPanel, Tabs, toast } from "@ferrum/kit";
 import { Failure } from "./States";
-import { api, bootstrap, errorMessage, relativeTime, t as tr, isolate } from "@ferrum/client";
+import { api, bootstrap, errorMessage, newKey, relativeTime, t as tr, isolate } from "@ferrum/client";
 import { useMe, usePeople } from "@ferrum/records";
 import { CHAT, LOUDNESS, SIDE_PANEL, accessText, addable, initials, keys, loudness, memberRows, type Channel, type Loud, type Member, type Message } from "./lib/chat";
 import { Base } from "./chatBase";
@@ -95,7 +95,7 @@ function General({ c }: { c: Channel }) {
     setBusy(true);
     setProblem(null);
     try {
-      remember(await api.patch<Channel>(`${CHAT}/channels/${c.id}`, body));
+      remember(await api.patch<Channel>(`${CHAT}/channels/${c.id}`, body, { idempotencyKey: newKey() }));
       if (done) toast(done);
     } catch (e) {
       setProblem({ field, message: errorMessage(e) });
@@ -246,7 +246,7 @@ function Personal({ c }: { c: Channel }) {
     const before = qc.getQueryData<Channel>(keys.channel(c.id));
     qc.setQueryData<Channel>(keys.channel(c.id), { ...c, notify_level: to });
     try {
-      await api.put(`${CHAT}/channels/${c.id}/notify`, { level: to });
+      await api.put(`${CHAT}/channels/${c.id}/notify`, { level: to }, { idempotencyKey: newKey() });
       void qc.invalidateQueries({ queryKey: keys.channels });
       if (to === "Nothing") toast(tr("Muted: no notifications from this conversation"));
     } catch (e) {
@@ -263,7 +263,7 @@ function Personal({ c }: { c: Channel }) {
     });
     if (!ok) return;
     try {
-      await api.post(`${CHAT}/channels/${c.id}/leave`, {});
+      await api.post(`${CHAT}/channels/${c.id}/leave`, {}, { idempotencyKey: newKey() });
       void qc.invalidateQueries({ queryKey: ["chat"] });
       navigate(base);
       toast(tr("You left #{name}", { name: c.name }));
@@ -321,7 +321,7 @@ function Members({ c }: { c: Channel }) {
     const before = qc.getQueryData<Channel>(keys.channel(c.id));
     qc.setQueryData<Channel>(keys.channel(c.id), { ...c, members: apply(c.members) });
     try {
-      const out = await api.post<Channel>(`${CHAT}/channels/${c.id}/members`, body);
+      const out = await api.post<Channel>(`${CHAT}/channels/${c.id}/members`, body, { idempotencyKey: newKey() });
       qc.setQueryData(keys.channel(c.id), out);
       void qc.invalidateQueries({ queryKey: keys.channels });
     } catch (e) {
