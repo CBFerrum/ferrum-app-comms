@@ -63,6 +63,7 @@ async fn public(k: &Kernel, req: &SiteRequest, path: &[&str]) -> Result<SiteResp
         }
         ("POST", ["meet", "guest"]) => meet::guest(k, req).await,
         ("POST", ["meet", "breakout"]) => crate::breakouts::guest(k, req).await,
+        ("GET", ["phone", "media", token]) => crate::phone_media::media(k, req, token).await,
         ("POST", ["chat", "hook", token]) => chat::webhook_post(k, req.tenant, token, &req.body).await,
         ("GET", ["rsvp"]) => Ok(ok(calendar::answer_info(k, req.tenant, util::param(req, "token").unwrap_or_default()).await?)),
         ("POST", ["rsvp"]) => Ok(ok(calendar::answer(k, req.tenant, &req.client_ip, &util::body_json(req)?).await?)),
@@ -84,6 +85,7 @@ async fn app(k: &Kernel, ctx: &Ctx, req: &SiteRequest, path: &[&str]) -> Result<
         (_, ["chat", rest @ ..]) => return chat::handle(k, ctx, req, rest).await,
         (_, ["calendar", rest @ ..]) => return calendar::handle(k, ctx, req, rest).await,
         (_, ["meet", rest @ ..]) => return meet::handle(k, ctx, req, rest).await,
+        (_, ["phone", rest @ ..]) => return crate::phone::handle(k, ctx, req, rest).await,
         (_, ["dav", rest @ ..]) => return dav::handle(k, ctx, req, rest).await,
         ("GET", ["domain"]) => ok(dns::health(k, ctx).await?),
         ("GET", ["domain", "mailboxes"]) => ok(hosted::usage(k, ctx).await?),

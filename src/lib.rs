@@ -26,6 +26,8 @@ mod mailadmin;
 pub(crate) mod meet;
 pub mod meetings;
 pub mod outbound;
+mod phone;
+mod phone_media;
 pub mod preview;
 mod proposals;
 pub mod recur;
@@ -34,6 +36,7 @@ mod replies;
 mod reports;
 mod rooms;
 pub mod routes;
+mod sip;
 mod site;
 pub mod subscribe;
 mod sync;
@@ -96,6 +99,17 @@ pub fn register(hooks: &mut HookRegistry) {
     hooks.add_job_handler(Arc::new(sync::CalendarSync));
     hooks.add_job_handler(Arc::new(subscribe::RefreshJob));
     hooks.add_personal_held(Arc::new(meetings::Attendance));
+    // Phone lines (S15): their records, LiveKit's installation-wide callback, and the jobs that talk to the phone server.
+    hooks.register("PhoneTrunk", Arc::new(phone::TrunkHook)).register("PhoneLine", Arc::new(phone::LineHook)).register("PhoneCall", Arc::new(phone::CallHook));
+    hooks.add_callback("comms", "livekit", Arc::new(phone::LiveKit));
+    hooks.add_job_handler(Arc::new(sip::Sync));
+    hooks.add_job_handler(Arc::new(phone::Unanswered));
+    hooks.add_job_handler(Arc::new(phone::Dial));
+    hooks.add_companion("sip", Arc::new(sip::Service));
+    hooks.add_job_handler(Arc::new(phone_media::Record));
+    hooks.add_job_handler(Arc::new(phone_media::Stop));
+    hooks.add_job_handler(Arc::new(phone_media::Due));
+    hooks.add_personal_held(Arc::new(phone_media::CallRecordings));
     // The programs beside the server whose files Comms renders as they start (`ferrum task render service:<name>`).
     hooks.add_companion("meet", Arc::new(meet::Service));
     hooks.add_companion("mail", Arc::new(hosted::Service));
@@ -132,6 +146,7 @@ pub async fn maintenance_with(k: &Kernel, tenant: Uuid, mailboxes: &dyn MailboxC
         ("meeting removals", hosts::purge(k, tenant).await.map(|n| n as usize)),
         ("meeting knocks", lobby::purge(k, tenant).await.map(|n| n as usize)),
         ("hosted mail", hosted::reconcile_due(k, tenant).await.map(|_| 0)),
+        ("phone recordings and dial-in", phone_media::upkeep(k, tenant).await),
         ("purge", purge(k, tenant).await),
     ];
     for (step, outcome) in steps {
@@ -164,6 +179,12 @@ async fn purge(k: &Kernel, tenant: Uuid) -> Result<usize> {
 #[doc(hidden)]
 pub async fn apply_calendar_mail(k: &Kernel, tenant: Uuid, me: &str, from: &str, text: &str) -> Result<&'static str> {
     itip::apply(k, tenant, me, from, text).await.map(|a| a.word())
+}
+
+/// Phone's step of upkeep alone (recordings whose time is over, dial-in PINs and rules). For tests.
+#[doc(hidden)]
+pub async fn phone_upkeep(k: &Kernel, tenant: Uuid) -> Result<usize> {
+    phone_media::upkeep(k, tenant).await
 }
 
 /// Signs in to the mail server's administration as hosted mail does (the administrator's password from the environment,
@@ -234,7 +255,7 @@ mod tests {
     fn the_interface_is_a_release_the_platform_takes() {
         let m = ferrum_apps::AppManifest::parse(super::MANIFEST).expect("app.yaml");
         let routes: Vec<String> = m.routes().into_iter().map(|(r, _)| r).collect();
-        assert_eq!(routes, ["mail", "chat", "calendar", "meet"]);
+        assert_eq!(routes, ["mail", "chat", "calendar", "meet", "phone"]);
         assert_eq!(m.public_paths(), ["calendar/rsvp", "meet/guest"]);
         let files = super::UI.iter().map(|(p, b)| (p.to_string(), b.to_vec())).collect();
         let ui = ferrum_apps::ui::prepare("comms", files).expect("ui/dist is an interface release");
@@ -259,10 +280,16 @@ mod tests {
                 ("FERRUM_MAIL_URL", "live", None),
                 ("FERRUM_MAIL_ADMIN", "live", None),
                 ("FERRUM_MAIL_HOST", "live", None),
+                ("FERRUM_MEET_REDIS", "live", None),
+                ("FERRUM_SIP_ENABLED", "live", None),
+                ("FERRUM_MEET_INGRESS", "live", None),
+                ("FERRUM_CALL_RECORDINGS_BUCKET", "live", None),
+                ("FERRUM_CALL_RECORDINGS_ENDPOINT", "live", None),
+                ("FERRUM_CALL_RECORDINGS_REGION", "live", None),
             ]
         );
         let defaults: Vec<_> = m.operator_settings.iter().filter(|s| !s.default.is_empty()).map(|s| (s.key.as_str(), s.default.as_str())).collect();
-        assert_eq!(defaults, [("meet_recordings", "false"), ("meet_external_ip", "true")]);
+        assert_eq!(defaults, [("meet_recordings", "false"), ("meet_external_ip", "true"), ("sip_enabled", "false"), ("ingress", "false")]);
         assert_eq!(super::keys::host("wss://Meet.Example.com:7880/rtc").as_deref(), Some("meet.example.com"));
         assert_eq!(super::keys::host("http://admin@[::1]:8080").as_deref(), Some("::1"));
     }

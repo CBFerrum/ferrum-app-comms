@@ -9,7 +9,7 @@ import { Failure } from "./States";
 /** A route's first segment as the bootstrap gives it (`mail`). ponytail: pages link to `/mail/…`
  *  directly; an operator's remapped routes cover these entries only (docs/plan/apps-ui.md §10.1). */
 const at = (route: string) => routeBase(route).replace(/^\/+|\/+$/g, "");
-const TITLES: Record<string, string> = { [at("mail")]: "Mail", [at("chat")]: "Chat", [at("calendar")]: "Calendar", [at("meet")]: "Meet" };
+const TITLES: Record<string, string> = { [at("mail")]: "Mail", [at("chat")]: "Chat", [at("calendar")]: "Calendar", [at("meet")]: "Meet", [at("phone")]: "Phone" };
 
 function Frame() {
   const { pathname } = useLocation();
@@ -51,6 +51,7 @@ const rsvp = () => import("./CalendarRsvp");
 const calendarConnect = () => import("./CalendarConnect");
 const mailConnect = () => import("./MailConnect");
 const mailRoutes = () => import("./MailRoutes");
+const phone = () => import("./Phone");
 
 export const routes: RouteObject[] = [
   {
@@ -80,6 +81,9 @@ export const routes: RouteObject[] = [
       { path: at("meet"), lazy: page(meet, "MeetHomePage") },
       { path: `${at("meet")}/guest/:tenant/:link`, lazy: page(meet, "GuestMeetPage") },
       { path: `${at("meet")}/:kind/:id`, lazy: page(meet, "MeetPage") },
+      { path: `${at("phone")}/_intent/call`, lazy: page(phone, "CallIntentPage") },
+      { path: `${at("phone")}/c/:id`, lazy: page(phone, "CallPage") },
+      { path: at("phone"), lazy: page(phone, "PhonePage") },
       { path: "*", element: <NotFound /> },
     ],
   },

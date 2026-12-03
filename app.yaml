@@ -52,6 +52,34 @@ operator_settings:
     env: FERRUM_MAIL_HOST
     applies: live
     doc: Optional. The mail server's public host name, shown to people setting up mail programs.
+  - key: meet_redis
+    env: FERRUM_MEET_REDIS
+    applies: live
+    doc: Optional. The Redis (Valkey) LiveKit shares with LiveKit SIP and Egress, host:port, written into LiveKit's file by the service meet with the webhook address phone calls need.
+  - key: sip_enabled
+    env: FERRUM_SIP_ENABLED
+    type: bool
+    default: "false"
+    applies: live
+    doc: true once LiveKit SIP runs beside LiveKit (the service sip renders its file), so workspaces can have phone lines.
+  - key: ingress
+    env: FERRUM_MEET_INGRESS
+    type: bool
+    default: "false"
+    applies: live
+    doc: true once LiveKit Ingress runs beside LiveKit, to play voicemail greetings and recording notices into calls.
+  - key: call_recordings_bucket
+    env: FERRUM_CALL_RECORDINGS_BUCKET
+    applies: live
+    doc: Optional. The bucket Egress writes call recordings and voicemail into. Its key and secret are Comms' secrets calls.s3_key and calls.s3_secret.
+  - key: call_recordings_endpoint
+    env: FERRUM_CALL_RECORDINGS_ENDPOINT
+    applies: live
+    doc: The bucket's S3 address (https://s3.example.com), for Egress and for the links people hear recordings by.
+  - key: call_recordings_region
+    env: FERRUM_CALL_RECORDINGS_REGION
+    applies: live
+    doc: Optional. The bucket's region; us-east-1 when unset.
 packages: [comms]
 uninstall: ask
 # Comms' own interface (Ferrum docs/plan/apps-ui.md): one interface, four routes.
@@ -68,6 +96,7 @@ contributes:
     - {id: chat, route: chat, title: Chat, description: Conversations with your team, icon: message-square, color: "#0891b2", roles: [Comms User, Comms Manager]}
     - {id: calendar, route: calendar, title: Calendar, description: Your events and meetings, icon: calendar, color: "#7c3aed", roles: [Comms User, Comms Manager]}
     - {id: meet, route: meet, title: Meet, description: Video meetings, icon: video, color: "#16a34a", compact: true, roles: [Comms User, Comms Manager]}
+    - {id: phone, route: phone, title: Phone, description: Calls on the workspace's lines, icon: phone, color: "#0d9488", compact: true, roles: [Comms User, Comms Manager]}
   shell.create:
     - {id: email, label: Email, path: mail/compose}
   # What Comms does for other apps (Ferrum docs/plan/apps-ui.md §11.3): `compose email`
@@ -78,6 +107,8 @@ contributes:
     - {id: compose, action: compose, type: email, path: mail/_intent/compose, title: Write an email}
     - {id: schedule, action: schedule, type: event, path: calendar/_intent/schedule, title: Schedule a meeting}
     - {id: share, action: share, type: record, path: chat/_intent/share, title: Share in Chat}
+    # A phone field's Call button: placed from the person's line, or the device's own phone when there is none.
+    - {id: call, action: call, type: phone, path: phone/_intent/call, title: Call}
   shell.sidepanel:
     - {id: chat, title: Chat, path: chat/_panel}
   # A channel opens in Chat (`/open/ChatChannel/{id}`: links, search results, notifications), a
@@ -88,6 +119,7 @@ contributes:
     - {id: message, entity: ChatMessage, path: "chat/m/{id}"}
     - {id: event, entity: CalendarEvent, path: "calendar/e/{id}"}
     - {id: task, entity: CalendarTask, path: "calendar/t/{id}"}
+    - {id: call, entity: PhoneCall, path: "phone/c/{id}"}
     # A new-mail notification opens the message (or the Inbox for several): not a record, a notice
     # the server keeps for that person (src/arrivals.rs).
     - {id: newmail, entity: MailMessage, path: "mail/n/{id}"}
@@ -112,6 +144,7 @@ contributes:
     - {id: newmail, label: New mail in your inbox (Mail's settings choose which), default: [inapp]}
     - {id: reply, label: Replies to email you sent, default: [inapp]}
     - {id: undelivered, label: Email you sent that could not be delivered, default: [inapp]}
+    - {id: call, label: Calls ringing for you, default: [inapp, push]}
   # Pages anyone with a link opens: a meeting's guest page, and where a guest answers an invitation.
   shell.public:
     - {id: guest, path: meet/guest, title: Meeting}

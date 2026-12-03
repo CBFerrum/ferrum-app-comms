@@ -92,8 +92,24 @@ pub(crate) async fn server(k: &Kernel) -> Result<Server> {
 }
 
 /// The API key LiveKit's rendered file names a version of `meet.secret` by.
-fn key_name(version: i32) -> String {
+pub(crate) fn key_name(version: i32) -> String {
     format!("ferrum.{version}")
+}
+
+/// The API keys LiveKit may sign its webhooks with, each with the version of `meet.secret` behind it: the current one,
+/// and the one before while a rotation's overlap lasts (phone.rs checks a webhook against them).
+pub(crate) async fn signers(k: &Kernel) -> Result<Vec<(String, i32)>> {
+    let Some(d) = keys::MEET_SECRET.describe(k).await? else { return Ok(vec![]) };
+    let key = match d.managed_by {
+        Some(_) => None,
+        None => Some(keys::MEET_KEY.reveal(k).await?.map(|k| k.to_string()).unwrap_or_default()),
+    };
+    let name = |v: i32| key.clone().unwrap_or_else(|| key_name(v));
+    let mut out = vec![(name(d.version), d.version)];
+    if d.previous_until.is_some_and(|until| until > chrono::Utc::now()) && d.version > 1 {
+        out.push((name(d.version - 1), d.version - 1));
+    }
+    Ok(out)
 }
 
 /// `claims` as a LiveKit token (a JWT, HS256), signed by the vault.
@@ -113,7 +129,7 @@ fn unsigned(claims: &Value) -> String {
 }
 
 /// Whether the operator runs LiveKit Egress beside LiveKit, for recordings (a setting).
-fn recordings_on() -> bool {
+pub(crate) fn recordings_on() -> bool {
     ferrum_kernel::env::var("FERRUM_MEET_RECORDINGS").is_some_and(|v| v.trim() == "true")
 }
 
@@ -206,8 +222,9 @@ async fn join(k: &Kernel, ctx: &Ctx, server: &Server, kind: &str, id: Uuid) -> R
     // Each joining is its own participant, so a person can be in from two devices.
     let identity = format!("{}.{}", ctx.user.simple(), hex::encode(rand::random::<[u8; 4]>()));
     let token = token(k, server, &identity, &name, &room, chrono::Utc::now().timestamp()).await?;
+    let dial_in = crate::phone_media::dial_in(k, ctx.tenant, &room).await?;
     Ok(
-        json!({"url": server.url, "token": token, "title": title, "guest_path": guest_path, "identity": identity, "meeting": meeting, "host": host, "recording_by": recording_by, "lobby": lobby.flatten().unwrap_or_else(|| "Off".into())}),
+        json!({"url": server.url, "token": token, "title": title, "guest_path": guest_path, "identity": identity, "meeting": meeting, "host": host, "recording_by": recording_by, "lobby": lobby.flatten().unwrap_or_else(|| "Off".into()), "dial_in": dial_in}),
     )
 }
 
@@ -777,13 +794,28 @@ impl ferrum_kernel::companion::Companion for Service {
             quoted(&mut yaml, secret);
             yaml.push('\n');
         }
+        // Phone calls and their recordings (S15): LiveKit, LiveKit SIP and Egress share one Redis (Valkey), and LiveKit tells
+        // Comms of calls at the installation's callback address, signing with the current key.
+        if let Some(redis) = r.setting("comms.meet_redis") {
+            yaml.push_str("redis:\n  address: ");
+            quoted(&mut yaml, &redis);
+            yaml.push('\n');
+            let current = r.versions(keys::MEET_SECRET.name).await?.first().map(|v| v.version);
+            if let (Some(base), Some(version)) = (r.kernel().live().callback_base(), current) {
+                yaml.push_str("webhook:\n  api_key: ");
+                quoted(&mut yaml, &key_name(version));
+                yaml.push_str("\n  urls:\n    - ");
+                quoted(&mut yaml, &format!("{base}/api/callbacks/comms/livekit"));
+                yaml.push('\n');
+            }
+        }
         let bytes = Zeroizing::new(std::mem::take(&mut *yaml).into_bytes());
         Ok(vec![ferrum_kernel::companion::File { name: "livekit.yaml".into(), bytes, secret: true }])
     }
 }
 
 /// `text` as a YAML double-quoted scalar, onto `out`: JSON's escapes, which YAML takes.
-fn quoted(out: &mut String, text: &str) {
+pub(crate) fn quoted(out: &mut String, text: &str) {
     out.push('"');
     for c in text.chars() {
         match c {

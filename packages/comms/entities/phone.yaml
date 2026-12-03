@@ -1,0 +1,147 @@
+# Phone (design gapclose/design/S14-S15-S16.md C2.3): a workspace's lines on a provider's SIP trunk, carried by LiveKit SIP
+# beside the meeting server. Calls are written by the phone (src/phone.rs), never by people.
+- name: PhoneTrunk
+  label: Phone Trunk
+  kind: master
+  module: phone
+  title_field: trunk_name
+  description: A phone provider's SIP account that calls go out and come in through.
+  agent: {money: false, decides: true, sends: false}
+  fields:
+    - {name: trunk_name, type: data, required: true, unique: true, in_list: true}
+    - {name: address, type: data, required: true, label: "Provider's SIP Address", description: "Where calls go out: sip.provider.example"}
+    - {name: transport, type: select, options: [UDP, TCP, TLS], default: TLS}
+    - {name: username, type: data}
+    - {name: password, type: secret, description: "Write-only: sent to the phone server only"}
+    - {name: allowed_addresses, type: text, description: "Addresses calls come from, one CIDR a line; empty: any"}
+    - {name: enabled, type: check, default: false, in_list: true}
+    - {name: inbound_trunk_id, type: data, read_only: true, no_copy: true, hidden: true}
+    - {name: outbound_trunk_id, type: data, read_only: true, no_copy: true, hidden: true}
+    - {name: sync_state, type: select, options: [Not Sent, Sent, Failed], default: Not Sent, read_only: true, no_copy: true, in_list: true}
+    - {name: sync_error, type: text, read_only: true, no_copy: true}
+  list: {columns: [trunk_name, enabled, sync_state], sort: trunk_name asc}
+  actions:
+    - name: sync
+      label: Send to the Phone Server
+      permission: write
+      contract:
+        effect: external_effect
+        unknown_outcome: reconcile
+        completion: "Queued with this receipt; the phone server holds this trunk and its lines' numbers as they are now, tried again when it cannot be reached"
+        returns: {type: object, properties: {queued: {type: boolean}}}
+        agent: {money: false, destructive: false, decides: true}
+
+- name: PhoneLineMember
+  label: Line Member
+  kind: child
+  fields:
+    - {name: user, type: email, required: true, in_list: true, description: "Email the person signs in with"}
+    - {name: answers, type: check, default: true, in_list: true}
+    - {name: calls_out, type: check, default: true, in_list: true}
+
+- name: PhoneLine
+  label: Phone Line
+  kind: master
+  module: phone
+  title_field: number
+  description: "A number of the workspace's: who it rings for, who calls out from it, and what happens when nobody answers."
+  agent: {money: false, decides: [members, record_calls, unanswered, enabled], sends: false}
+  fields:
+    - {name: number, type: phone, required: true, unique: true, in_list: true, description: "In international form, +44…"}
+    - {name: label, type: data, in_list: true}
+    - {name: trunk, type: link, to: PhoneTrunk, required: true, in_filter: true}
+    - {name: purpose, type: select, options: [Calls, Meetings], default: Calls, in_list: true, description: "Meetings: people dial in to meetings with a PIN"}
+    - {name: members, type: table, of: PhoneLineMember}
+    - {name: ring_seconds, type: int, default: 25, min: 5, max: 80}
+    - {name: unanswered, type: select, options: [Hang Up, Voicemail], default: Hang Up}
+    - {name: greeting, type: attach, description: "Played before voicemail; needs Ingress on the meeting server"}
+    - {name: record_calls, type: select, options: [Never, When Asked, Every Call], default: Never}
+    - {name: recording_notice, type: attach, description: "Played when recording starts; Every Call needs it"}
+    - {name: keep_recordings_days, type: int, default: 90, min: 1, max: 3650}
+    - {name: enabled, type: check, default: false, in_list: true}
+    - {name: dispatch_rule_id, type: data, read_only: true, no_copy: true, hidden: true}
+  rules:
+    - {name: every_call_has_notice, check: "doc.record_calls != 'Every Call' || doc.recording_notice != null", message: "Every Call needs a recording notice to play"}
+  list: {columns: [number, label, purpose, enabled], sort: number asc}
+  actions:
+    - name: dial
+      label: Call
+      permission: read
+      params:
+        - {name: to, label: Number, type: phone, required: true, description: "+ and 8 to 15 digits"}
+        - {name: entity, label: Entity, type: data, description: "The record the call is about, when placed from one"}
+        - {name: record, label: Record, type: data}
+      contract:
+        effect: external_effect
+        unknown_outcome: reconcile
+        completion: "The call is written and placed from this line once, after the commit; the caller's browser joins it with the pass returned"
+        returns: {type: object, properties: {call: {type: string, format: uuid, x-ferrum-link: PhoneCall}, url: {type: string}, token: {type: string}}}
+        agent: {money: false, destructive: false, decides: true}
+
+- name: PhoneCall
+  label: Phone Call
+  kind: master
+  module: phone
+  title_field: other_number
+  owner_fields: [user]
+  description: A call on one of the workspace's lines. Written by the phone; read-only.
+  agent: {money: false, decides: false, sends: false}
+  fields:
+    - {name: line, type: link, to: PhoneLine, read_only: true, in_list: true, in_filter: true}
+    - {name: line_purpose, type: data, fetch_from: line.purpose, read_only: true, hidden: true}
+    - {name: direction, type: select, options: [Inbound, Outbound], read_only: true, in_list: true, in_filter: true}
+    - {name: other_number, type: phone, read_only: true, in_list: true}
+    - {name: state, type: select, options: [Ringing, Dialing, Answered, Ended, Missed, Voicemail, Failed], read_only: true, in_list: true, in_filter: true}
+    - {name: user, type: email, read_only: true, in_list: true, description: "Who answered or placed it"}
+    - {name: started_at, type: datetime, read_only: true, in_list: true}
+    - {name: answered_at, type: datetime, read_only: true}
+    - {name: ended_at, type: datetime, read_only: true}
+    - {name: duration_seconds, type: int, read_only: true}
+    - {name: reference_entity, type: data, read_only: true}
+    - {name: reference_id, type: data, read_only: true}
+    - {name: recording, type: select, options: [None, Recording, Kept, Deleted], default: None, read_only: true, in_filter: true}
+    - {name: consent, type: data, read_only: true, description: "How the other party was told: the notice played, or who said they told them"}
+    - {name: communication, type: data, read_only: true, hidden: true}
+    - {name: sip_call_id, type: data, read_only: true, hidden: true, unique: true}
+    - {name: room, type: data, read_only: true, hidden: true}
+    - {name: error, type: text, read_only: true}
+  list: {columns: [started_at, direction, other_number, line, user, state, duration_seconds], sort: started_at desc}
+  actions:
+    - name: answer
+      label: Answer
+      permission: read
+      contract:
+        effect: transactional_action
+        completion: "This person is the one who answered; their browser joins the call with the pass returned"
+        returns: {type: object, properties: {url: {type: string}, token: {type: string}, room: {type: string}}}
+        agent: {money: false, destructive: false, decides: false}
+    - name: hang_up
+      label: Hang Up
+      permission: read
+      contract:
+        effect: external_effect
+        unknown_outcome: reconcile
+        completion: "Queued with this receipt; the phone server ends the call within seconds, tried again when it cannot be reached"
+        returns: {type: object, properties: {queued: {type: boolean}}}
+        agent: {money: false, destructive: false, decides: false}
+    - name: record
+      label: Record
+      permission: read
+      params:
+        - {name: told, label: I told them, type: check, description: "That you told the other party the call is recorded; needed when the line plays no notice"}
+      contract:
+        effect: external_effect
+        unknown_outcome: reconcile
+        completion: "Recording starts after the notice played or the person said they told the other party; it is kept for the line's days, then deleted"
+        compensate_with: stop_recording
+        returns: {type: object, properties: {queued: {type: boolean}}}
+        agent: {money: false, destructive: false, decides: true}
+    - name: stop_recording
+      label: Stop Recording
+      permission: read
+      contract:
+        effect: external_effect
+        unknown_outcome: reconcile
+        completion: "Queued with this receipt; the recording stops within seconds and what was recorded is kept"
+        returns: {type: object, properties: {queued: {type: boolean}}}
+        agent: {money: false, destructive: false, decides: false}
