@@ -318,9 +318,145 @@ fn is_outgoing_email(doc: &Doc) -> bool {
     s(doc, "channel") == Some("Email") && s(doc, "direction") != Some("Received")
 }
 
+/// The headers another app or an agent may give through the record's create (comms-headers): the bulk and automatic ones
+/// of `EXTRA_HEADERS`, and the three that thread and answer, which are moved into the fields that carry them (one path:
+/// the same checks, one header on the message). Anything else is refused by name; the platform's own (From, To, Date,
+/// Message-ID, DKIM-Signature, Return-Path) can never be given. Names compare in any case; a value is one line.
+const GIVEN_HEADERS: [&str; 8] =
+    ["list-unsubscribe", "list-unsubscribe-post", "list-id", "precedence", "auto-submitted", "reply-to", "in-reply-to", "references"];
+
+/// A `List-Unsubscribe` value: one to four `<https://…>` or `<mailto:…>` entries. An https entry must pass what a link in
+/// a Chat message passes (https, a host name, the default port, no name or password); resolving its host is the
+/// recipient's affair, not a call this server makes inside a transaction. Whether it holds an https entry.
+fn list_unsubscribe(value: &str) -> std::result::Result<bool, String> {
+    let bad =
+        || "List-Unsubscribe is one to four entries, each <https://…> or <mailto:…>, with a host name, the default port and no name or password".to_string();
+    let (mut rest, mut entries, mut https) = (value.trim(), 0, false);
+    while !rest.is_empty() {
+        let inner = rest.strip_prefix('<').and_then(|r| r.split_once('>')).ok_or_else(bad)?;
+        let (entry, after) = inner;
+        let lower = entry.to_ascii_lowercase();
+        if lower.starts_with("https://") {
+            if !crate::preview::allowed(entry, false) {
+                return Err(bad());
+            }
+            https = true;
+        } else if let Some(to) = lower.strip_prefix("mailto:") {
+            let address = to.split('?').next().unwrap_or_default();
+            if address.parse::<lettre::Address>().is_err() {
+                return Err(bad());
+            }
+        } else {
+            return Err(bad());
+        }
+        entries += 1;
+        rest = after.trim_start();
+        if let Some(more) = rest.strip_prefix(',') {
+            rest = more.trim_start();
+            if rest.is_empty() {
+                return Err(bad());
+            }
+        } else if !rest.is_empty() {
+            return Err(bad());
+        }
+    }
+    if entries == 0 || entries > 4 {
+        return Err(bad());
+    }
+    Ok(https)
+}
+
+/// Checks the `headers` a caller other than the system gave and moves Reply-To, In-Reply-To and References into their
+/// fields (a value given both ways must be the same).
+fn given_headers(doc: &mut Doc) -> Result<()> {
+    let shown = |v: &str| util::cut(&util::clean_line(v, 60), 60);
+    let map = match doc.get("headers") {
+        None | Some(Value::Null) => return Ok(()),
+        Some(Value::Object(m)) => m.clone(),
+        Some(_) => return Err(Error::field("headers", "an object of header names and values")),
+    };
+    if map.len() > MAX_EXTRA_HEADERS {
+        return Err(Error::field("headers", format!("at most {MAX_EXTRA_HEADERS} headers")));
+    }
+    let (mut kept, mut seen) = (serde_json::Map::new(), std::collections::HashSet::new());
+    let (mut unsubscribe_https, mut post) = (false, false);
+    for (name, value) in &map {
+        let lower = name.to_ascii_lowercase();
+        if !GIVEN_HEADERS.contains(&lower.as_str()) {
+            return Err(Error::field(
+                "headers",
+                format!(
+                    "'{}' may not be given: only List-Unsubscribe, List-Unsubscribe-Post, List-Id, Precedence, Auto-Submitted, Reply-To, In-Reply-To and References",
+                    shown(name)
+                ),
+            ));
+        }
+        if !seen.insert(lower.clone()) {
+            return Err(Error::field("headers", format!("{} is given twice", shown(name))));
+        }
+        let value = value.as_str().ok_or_else(|| Error::field("headers", format!("the value of {} is text", shown(name))))?;
+        if value.trim().is_empty() || value.len() > MAX_HEADER_VALUE || value.chars().any(char::is_control) {
+            return Err(Error::field("headers", format!("the value of {} is one line of at most {MAX_HEADER_VALUE} bytes", shown(name))));
+        }
+        let value = value.trim().to_string();
+        // Kept under the name's usual spelling, whatever case it came in.
+        let canon = match lower.as_str() {
+            "list-unsubscribe" => "List-Unsubscribe",
+            "list-unsubscribe-post" => "List-Unsubscribe-Post",
+            "list-id" => "List-Id",
+            "precedence" => "Precedence",
+            "auto-submitted" => "Auto-Submitted",
+            _ => "",
+        };
+        match lower.as_str() {
+            "list-unsubscribe" => unsubscribe_https = list_unsubscribe(&value).map_err(|m| Error::field("headers", m))?,
+            "list-unsubscribe-post" => {
+                if value != "List-Unsubscribe=One-Click" {
+                    return Err(Error::field("headers", "List-Unsubscribe-Post is List-Unsubscribe=One-Click"));
+                }
+                post = true;
+                kept.insert(canon.to_string(), json!(value));
+            }
+            "reply-to" | "in-reply-to" | "references" => {
+                let field = match lower.as_str() {
+                    "reply-to" => "reply_to_address",
+                    "in-reply-to" => "in_reply_to",
+                    _ => "mail_references",
+                };
+                match s(doc, field) {
+                    Some(have) if have.trim() != value => {
+                        return Err(Error::field("headers", format!("{} is given here and in {field}, differently", shown(name))));
+                    }
+                    _ => {
+                        doc.insert(field.into(), json!(value));
+                    }
+                }
+            }
+            _ => {
+                kept.insert(canon.to_string(), json!(value));
+            }
+        }
+        if lower == "list-unsubscribe" {
+            kept.insert(canon.to_string(), json!(value));
+        }
+    }
+    if post && !unsubscribe_https {
+        return Err(Error::field("headers", "List-Unsubscribe-Post needs a List-Unsubscribe with an https:// entry"));
+    }
+    doc.insert("headers".into(), if kept.is_empty() { Value::Null } else { Value::Object(kept) });
+    Ok(())
+}
+
 /// The fields a new outgoing mail answers and threads by, however it is made (Mail's screen, another app through the
 /// record's create, `outbound::send`): checked and written in one form before threading reads them.
 async fn checked_reply_fields(hc: &mut HookCtx<'_>, doc: &mut Doc) -> Result<()> {
+    // Every caller's headers are checked, the system's included: another app's `call_tx` runs the create as the system, and
+    // Comms' own send (`outbound::send`) is this same create. Only mail that is recorded, not sent (filed or arrived, the
+    // same test as `validate`'s), keeps the headers it carried.
+    let recorded = hc.ctx.is_system && s(doc, "channel") == Some("Email") && matches!(s(doc, "status"), Some("Received" | "Sent"));
+    if !recorded {
+        given_headers(doc)?;
+    }
     let shown = |v: &str| util::cut(&util::clean_line(v, 80), 80);
     if let Some(v) = s(doc, "reply_to_address").map(str::to_string) {
         let one = v.parse::<Mailbox>().map_err(|_| Error::field("reply_to_address", format!("'{}' is not one address", shown(&v))))?;
@@ -550,7 +686,7 @@ impl DocHook for CommunicationHook {
     async fn validate_change(&self, hc: &mut HookCtx<'_>, old: Option<&Doc>, doc: &Doc) -> Result<()> {
         if let Some(old) = old
             && !hc.ctx.is_system
-            && let Some(f) = ["in_reply_to", "mail_references", "reply_to_address"].into_iter().find(|f| old.get(*f) != doc.get(*f))
+            && let Some(f) = ["in_reply_to", "mail_references", "reply_to_address", "headers"].into_iter().find(|f| old.get(*f) != doc.get(*f))
         {
             return Err(Error::field(f, "is set when the mail is made and does not change"));
         }
@@ -805,8 +941,20 @@ async fn send_doc(k: &Kernel, doc: &Doc, account: Option<&Account>, files: Vec<F
                 return Err(SendError::permanent(format!("the email account {} does not send mail", acc.name)));
             }
             let server = acc.smtp.as_ref().ok_or_else(|| SendError::permanent(format!("the email account {} has no SMTP host", acc.name)))?;
+            let from = from_mailbox(acc).map_err(SendError::permanent)?;
+            // Importance and a read receipt are the message's own choices, set here and not through `headers`: the
+            // allow-list of extra headers does not change. The receipt always goes to the sender's own address.
+            let mut headers = headers;
+            match s(doc, "importance") {
+                Some("High") => headers.extend([("Importance".to_string(), "high".to_string()), ("X-Priority".to_string(), "1".to_string())]),
+                Some("Low") => headers.extend([("Importance".to_string(), "low".to_string()), ("X-Priority".to_string(), "5".to_string())]),
+                _ => {}
+            }
+            if util::b(doc, "request_receipt") {
+                headers.push(("Disposition-Notification-To".to_string(), format!("<{}>", from.email)));
+            }
             let message = build(Outgoing {
-                from: from_mailbox(acc).map_err(SendError::permanent)?,
+                from,
                 to,
                 cc,
                 bcc,
@@ -1065,7 +1213,9 @@ pub async fn send(k: &Kernel, ctx: &Ctx, body: Map<String, Value>) -> Result<Val
     for (k, v) in [("recipients", "to"), ("cc", "cc"), ("bcc", "bcc")] {
         doc.insert(k.into(), json!(recipients_value(body.get(v).or(body.get(k)))));
     }
-    for f in ["text_content", "email_account", "reference_entity", "reference_id", "reply_to", "attachments", "communication_date"] {
+    for f in
+        ["text_content", "email_account", "reference_entity", "reference_id", "reply_to", "attachments", "communication_date", "importance", "request_receipt"]
+    {
         if let Some(v) = body.get(f) {
             doc.insert(f.into(), v.clone());
         }

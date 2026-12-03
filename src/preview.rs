@@ -51,7 +51,7 @@ pub fn links(body: &str, here: bool) -> Vec<String> {
 }
 
 /// Whether an address may be fetched: the rules of [`links`], applied to every hop.
-fn allowed(url: &str, here: bool) -> bool {
+pub(crate) fn allowed(url: &str, here: bool) -> bool {
     let Some((scheme, host, port, userinfo)) = parts(url) else { return false };
     if userinfo {
         return false;

@@ -59,6 +59,7 @@
     - {name: place, type: data, description: "Where a room or resource is (building, floor)"}
     - {name: bookable, type: json, description: "When a room or resource may be booked: {days, from, to, timezone}; any time when empty"}
     - {name: bookers, type: table, of: CalendarBooker, description: Who may book a room or resource; everyone when empty}
+    - {name: holiday_calendar, type: link, to: HolidayCalendar, on_delete: set_null, read_only: true, description: "The workspace's holiday calendar this subscription was added from"}
   indexes: [[owner], [next_fetch_at]]
   list: {columns: [calendar_name, owner], sort: calendar_name asc}
 
@@ -114,3 +115,52 @@
   fields:
     - {name: person, type: email, required: true, unique: true, in_list: true}
     - {name: token, type: secret, read_only: true}
+
+- name: CalendarTask
+  label: Task
+  label_plural: Tasks
+  kind: master
+  module: communication
+  title_field: subject
+  owner_fields: [owner]
+  description: "A person's own to-do in Calendar: only its owner sees it. It may point at the record it is about."
+  fields:
+    - {name: subject, type: data, required: true, max_length: 200, in_list: true}
+    - {name: notes, type: text, max_length: 5000}
+    - {name: status, type: select, options: [Open, Done], default: Open, required: true, in_list: true, in_filter: true}
+    - {name: due_at, type: datetime, in_list: true, in_filter: true}
+    - {name: all_day, type: check, description: "Due on a day rather than at a time: due_at is that day's midnight (UTC)"}
+    - {name: remind_minutes_before, type: int, min: 0, max: 40320, description: "One reminder before it is due; empty: none"}
+    - {name: priority, type: select, options: [Normal, High, Low], default: Normal}
+    - {name: owner, type: email, read_only: true, in_list: true, in_filter: true}
+    - {name: completed_at, type: datetime, read_only: true, no_copy: true}
+    - {name: reminded_at, type: datetime, read_only: true, hidden: true, no_copy: true}
+    - {name: reference_entity, type: data}
+    - {name: reference_id, type: data}
+    - {name: ical_uid, type: data, read_only: true, no_copy: true, label: iCalendar UID}
+  unique: [[owner, ical_uid]]
+  indexes: [[owner, status, due_at]]
+  list: {columns: [subject, status, due_at, owner], sort: due_at asc}
+
+- name: HolidayCalendar
+  label: Holiday Calendar
+  kind: master
+  module: communication
+  title_field: region
+  search_fields: [region]
+  description: "A published holidays calendar the workspace offers its people in Calendar's Add holidays: a country or region and the address (.ics) it is published at."
+  fields:
+    - {name: region, type: data, required: true, unique: true, max_length: 120, in_list: true, description: "What people choose by, e.g. a country, or a country and region"}
+    - {name: address, type: data, required: true, max_length: 2000, description: "https:// or webcal:// address of the calendar (.ics); it must be public, with no secret in it"}
+    - {name: publisher, type: data, max_length: 200, in_list: true, description: "Who publishes it"}
+    - {name: enabled, type: check, default: true, in_list: true}
+  actions:
+    - name: subscribe
+      label: Add to My Calendar
+      permission: read
+      condition: "doc.enabled"
+      contract:
+        effect: transactional_action
+        completion: The caller has a read-only calendar subscribed to this address; its events appear after the next fetch, within about a minute
+        returns: {type: object, properties: {entity: {type: string}, id: {type: string, format: uuid, x-ferrum-link: Calendar}, name: {type: string}}}
+  list: {columns: [region, publisher, enabled], sort: region asc}

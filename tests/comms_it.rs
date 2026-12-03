@@ -23,6 +23,15 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use uuid::Uuid;
 
+#[path = "comms_it/headers.rs"]
+mod headers;
+#[path = "comms_it/holidays.rs"]
+mod holidays;
+#[path = "comms_it/meet_rooms.rs"]
+mod meet_rooms;
+#[path = "comms_it/tasks.rs"]
+mod tasks;
+
 const PASSWORD: &str = "Correct-Horse-9";
 
 fn obj(v: Value) -> Doc {
@@ -114,6 +123,7 @@ impl Egress {
                             ),
                             "/twirp/livekit.RoomService/MutePublishedTrack" => (200, json!({"track": {"sid": body["track_sid"], "muted": true}})),
                             "/twirp/livekit.RoomService/RemoveParticipant" => (200, json!({})),
+                            "/twirp/livekit.RoomService/SendData" => (200, json!({})),
                             "/twirp/livekit.Egress/StopEgress" => {
                                 s.store(true, Ordering::SeqCst);
                                 (200, json!({"egress_id": body["egress_id"], "status": "EGRESS_ENDING"}))
@@ -850,12 +860,20 @@ async fn scenario() {
     ] {
         refused(k.insert(&sys, "Communication", bulk(bad.clone())).await, "invalid");
     }
+    // Changed by the lead's instruction (comms-headers-fix): "the checks run for EVERY caller of the create, the system
+    // included". The system gets the same allow-list as a person: X- names and Feedback-ID are no longer given, the rest are.
     assert!(
-        k.insert(&sys, "Communication", bulk(json!({"X-Campaign": "spring", "Precedence": "bulk", "Feedback-ID": "c1:acme"}))).await.is_ok(),
-        "X- names and the other bulk headers are allowed"
+        k.insert(&sys, "Communication", bulk(json!({"Precedence": "bulk", "List-Id": "<news.acme.test>", "Auto-Submitted": "auto-generated"}))).await.is_ok(),
+        "the listed bulk headers are allowed to the system too"
     );
-    let by_person = k.insert(alice, "Communication", bulk(json!({"List-Id": "<mine>"}))).await;
-    assert!(by_person.as_ref().map_or(true, |c| c["headers"].is_null()), "a person cannot set headers: {by_person:?}");
+    for unlisted in [json!({"X-Campaign": "spring"}), json!({"Feedback-ID": "c1:acme"})] {
+        refused(k.insert(&sys, "Communication", bulk(unlisted)).await, "invalid");
+    }
+    // Changed by the lead's instruction (comms-headers): the record's create takes the allow-listed `headers` from anyone who
+    // may create a communication, so a person's listed header is kept, and what is not listed is refused (tests/comms_it/headers.rs).
+    let by_person = k.insert(alice, "Communication", bulk(json!({"List-Id": "<mine>"}))).await.expect("a listed header by a person");
+    assert_eq!(by_person["headers"], json!({"List-Id": "<mine>"}));
+    refused(k.insert(alice, "Communication", bulk(json!({"X-Mine": "x"}))).await, "invalid");
     smtp.set_mode(Mode::Permanent);
     let bounced = uid(&t.ok(alice, "POST", "/send", &[], json!({"to": "nobody@globex.test", "subject": "Hello", "content": "Hi"})).await);
     t.drain().await;
@@ -1559,6 +1577,8 @@ BEGIN:VEVENT\r\nUID:ext-2@example.com\r\nSUMMARY:Holiday\r\nDTSTART;VALUE=DATE:2
     livekit.refuse.store(false, std::sync::atomic::Ordering::SeqCst);
     app_meetings(&t, &users, &livekit).await;
     meet_hosts(&t, &users, &livekit).await;
+    meet_rooms::meet_lobby(&t, &users).await;
+    meet_rooms::meet_breakouts(&t, &users, &livekit).await;
     // ───────────── LiveKit's key and secret from Comms' vault ─────────────
     let signed_with = |token: &str, secret: &str| {
         use hmac::Mac;
@@ -1646,6 +1666,9 @@ BEGIN:VEVENT\r\nUID:ext-2@example.com\r\nSUMMARY:Holiday\r\nDTSTART;VALUE=DATE:2
     chat_groups(&t, &users).await;
     chat_status(&t, &admin, &users).await;
     interapp_mail(&t, &users).await;
+    headers::mail_headers(&t, &users, &smtp).await;
+    headers::mail_importance(&t, &users, &smtp).await;
+    headers::mail_headers_as_the_system(&t).await;
     chat_previews(&t, &users).await;
     chat_webhooks(&t, &users).await;
     hosted_mail(&t, &admin, &users, &imap).await;
@@ -1667,6 +1690,8 @@ BEGIN:VEVENT\r\nUID:ext-2@example.com\r\nSUMMARY:Holiday\r\nDTSTART;VALUE=DATE:2
     assert_eq!(names, ["Alice Rao"], "the meeting keeps the others' words");
     app_inbound(&t, &admin, &users, &smtp).await;
     mail_sockets(&t, mgr, &smtp, port).await;
+    tasks::calendar_tasks(&t, &admin, &users).await;
+    holidays::holiday_calendars(&t, &users).await;
 
     // ───────────── the email report's days are the workspace's ─────────────
     // No clock is set: the workspace moves to a zone whose day is not UTC's now (Pago Pago before 10:00 UTC, Kiritimati

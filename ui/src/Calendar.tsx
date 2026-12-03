@@ -9,7 +9,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarDays, ChevronLeft, DoorOpen, Paperclip, ChevronRight, Clock, Download, Keyboard, Link2, MapPin, MoreHorizontal, Plus, Repeat, Search, Upload, Video, X } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { useNavigate, useParams, useSearchParams } from "react-router";
 import { Badge, Button, Input, Label, Skeleton, Textarea } from "@ferrum/kit/primitives";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@ferrum/kit/primitives";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@ferrum/kit/primitives";
@@ -56,6 +56,7 @@ import { changeTimes, removeOccurrence, routesFor, type Undo } from "./lib/calen
 import { EventBar, ProposedMark, TimeGrid, timeFmt, useNow, type WorkHours } from "./CalendarGrid";
 import { CalendarList, levelName, useCalendars } from "./CalendarList";
 import { RoomsDialog, useRooms } from "./CalendarRooms";
+import { TaskDialog, TasksPanel } from "./CalendarTasks";
 import { usePeople } from "@ferrum/records";
 import { Failure } from "./States";
 
@@ -130,6 +131,10 @@ export function CalendarPage() {
   const rooms = useRooms();
   // On a phone the side panel's calendars open from the menu.
   const [calsOpen, setCalsOpen] = useState(false);
+  // Tasks: beside the calendar on a computer, a sheet from the menu on a phone; `/calendar/t/{id}` opens one.
+  const [tasksOpen, setTasksOpen] = useState(false);
+  const { task: wantedTask } = useParams();
+  const [taskId, setTaskId] = useState<string | null>(wantedTask ?? null);
   const [params, setParams] = useSearchParams();
   // A link to an event (`?event={id}&at={start}`: Home's My work, a notification) opens it.
   const wanted = params.get("event");
@@ -318,6 +323,7 @@ export function CalendarPage() {
         </Button>
         <MiniMonth selected={anchor} first={first} today={today} shown={days.length <= 7 ? days : []} onPick={(d) => go({ date: d })} />
         <CalendarList cals={calendars.cals} hidden={calendars.hidden} sharedHidden={calendars.sharedHidden} hideShared={calendars.hideShared} failed={!!calendars.q.error} />
+        <TasksPanel onOpen={setTaskId} />
         <div className="grid gap-1.5 text-sm">
           <Label htmlFor="cal-zone2" className="text-xs text-muted-foreground">
             {t("Second time zone")}
@@ -403,6 +409,9 @@ export function CalendarPage() {
               <DropdownMenuItem className="md:hidden" onSelect={() => setCalsOpen(true)}>
                 <CalendarDays /> {t("Calendars")}
               </DropdownMenuItem>
+              <DropdownMenuItem className="md:hidden" onSelect={() => setTasksOpen(true)}>
+                <CalendarDays /> {t("Tasks")}
+              </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => setHoursOpen(true)}>
                 <Clock /> {t("Working hours and time away")}
               </DropdownMenuItem>
@@ -450,6 +459,18 @@ export function CalendarPage() {
           </DialogContent>
         </Dialog>
       )}
+      {tasksOpen && (
+        <Dialog open onOpenChange={(o) => !o && setTasksOpen(false)}>
+          <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-sm">
+            <DialogHeader>
+              <DialogTitle>{t("Tasks")}</DialogTitle>
+              <DialogDescription>{t("Only you see your tasks.")}</DialogDescription>
+            </DialogHeader>
+            <TasksPanel onOpen={(id) => { setTasksOpen(false); setTaskId(id); }} />
+          </DialogContent>
+        </Dialog>
+      )}
+      {taskId && <TaskDialog id={taskId} onClose={() => { setTaskId(null); if (wantedTask) void navigate("/calendar", { replace: true }); }} />}
       {roomsOpen && <RoomsDialog onClose={() => setRoomsOpen(false)} />}
       {hoursOpen && <HoursDialog current={mine.data?.hours} missing={!!mine.error} first={first} onClose={() => setHoursOpen(false)} onSaved={() => void qc.invalidateQueries({ queryKey: ["calendar"] })} />}
     </div>

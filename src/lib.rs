@@ -5,12 +5,14 @@
 
 mod account;
 mod arrivals;
+mod breakouts;
 mod calendar;
 mod calendars;
 mod chat;
 mod dav;
 mod dns;
 mod groups;
+mod holidays;
 mod hosted;
 mod hosts;
 mod hours;
@@ -18,6 +20,7 @@ pub mod ics;
 pub mod inbound;
 mod itip;
 mod keys;
+mod lobby;
 mod mail;
 mod mailadmin;
 pub(crate) mod meet;
@@ -31,6 +34,7 @@ mod rooms;
 pub mod routes;
 mod site;
 pub mod subscribe;
+mod tasks;
 mod template;
 mod util;
 mod webmail;
@@ -68,6 +72,8 @@ pub fn register(hooks: &mut HookRegistry) {
         .register("ChatWebhook", Arc::new(chat::WebhookHook))
         .register("Meeting", Arc::new(hosts::MeetingHook))
         .register("CalendarEvent", Arc::new(calendar::EventHook))
+        .register("CalendarTask", Arc::new(tasks::TaskHook))
+        .register("HolidayCalendar", Arc::new(holidays::HolidayHook))
         .register("CommsSettings", Arc::new(hosted::SettingsHook))
         .register("HostedMailbox", Arc::new(hosted::MailboxHook))
         .register("SharedMailbox", Arc::new(groups::SharedMailboxHook))
@@ -107,9 +113,11 @@ pub async fn maintenance_with(k: &Kernel, tenant: Uuid, mailboxes: &dyn MailboxC
         ("mail retries", mail::retry_due(k, tenant, RETRY_BUDGET).await),
         ("mail polling", inbound::poll_due(k, tenant, mailboxes, POLL_BUDGET).await),
         ("reminders", calendar::fire_reminders(k, tenant).await),
+        ("task reminders", tasks::fire_task_reminders(k, tenant).await),
         ("calendar subscriptions", subscribe::run(k, tenant, SUBSCRIBE_BUDGET).await),
         ("meeting attendance", meetings::upkeep(k, tenant).await),
         ("meeting removals", hosts::purge(k, tenant).await.map(|n| n as usize)),
+        ("meeting knocks", lobby::purge(k, tenant).await.map(|n| n as usize)),
         ("hosted mail", hosted::reconcile_due(k, tenant).await.map(|_| 0)),
         ("purge", purge(k, tenant).await),
     ];
@@ -186,6 +194,26 @@ mod tests {
             let a = message.actions.iter().find(|a| a.name == name).unwrap_or_else(|| panic!("action {name}"));
             let c = a.contract.as_ref().unwrap_or_else(|| panic!("{name} has a contract"));
             assert!(c.effect.is_some() && c.returns.is_some() && c.completion.is_some() && c.compensate_with.is_some(), "{name}: {c:?}");
+        }
+    }
+
+    /// Meet's controls, the waiting room, breakout rooms and holiday calendars are operations that say what they do.
+    #[test]
+    fn the_new_actions_have_contracts() {
+        let packages = super::packages().expect("app packages");
+        let find = |entity: &str| packages.iter().flat_map(|p| &p.entities).find(|e| e.name == entity).unwrap_or_else(|| panic!("{entity}"));
+        for (entity, names) in [
+            ("Meeting", &["mute", "remove", "end", "set_recording", "set_lobby", "admit", "refuse", "open_breakouts", "close_breakouts", "broadcast"][..]),
+            ("HolidayCalendar", &["subscribe"][..]),
+            ("Communication", &["retry"][..]),
+            ("EmailAccount", &["rotate_inbound_token"][..]),
+            ("CommsSettings", &["sync_mail"][..]),
+        ] {
+            for name in names {
+                let a = find(entity).actions.iter().find(|a| a.name == *name).unwrap_or_else(|| panic!("action {name}"));
+                let c = a.contract.as_ref().unwrap_or_else(|| panic!("{name} has a contract"));
+                assert!(c.effect.is_some() && c.returns.is_some() && c.completion.is_some(), "{name}: {c:?}");
+            }
         }
     }
 

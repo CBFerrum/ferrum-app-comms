@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { byDay, daysOf, isoDay, monthGrid, movable, moved, placeDay, safeColor, safeLink, sameTimeOn, weekOf, type Occurrence } from "./calendar";
+import { byDay, daysOf, dueFrom, isoDay, monthGrid, movable, moved, overdue, placeDay, safeColor, safeLink, sameTimeOn, taskOrder, weekOf, type Occurrence, type Task } from "./calendar";
 
 const occ = (id: string, start: string, end: string, all_day = false): Occurrence => ({ id, event: id, start, end, all_day, subject: id });
 
@@ -129,5 +129,38 @@ describe("the editor's fields", () => {
 
   it("shows one reminder, or says there are others", () => {
     expect([reminderOf([]), reminderOf([15]), reminderOf([0]), reminderOf([7]), reminderOf([10, 60])]).toEqual(["none", 15, 0, "custom", "custom"]);
+  });
+});
+
+describe("tasks", () => {
+  const task = (id: string, o: Partial<Task> = {}): Task => ({ id, subject: id, status: "Open", ...o });
+  it("orders open tasks by due time, those with none last and newest first, then done ones by completion", () => {
+    const list = taskOrder([
+      task("none-old", { created_at: "2026-01-01T00:00:00Z" }),
+      task("late", { due_at: "2026-03-02T00:00:00Z" }),
+      task("done-a", { status: "Done", completed_at: "2026-02-01T00:00:00Z" }),
+      task("soon", { due_at: "2026-03-01T00:00:00Z" }),
+      task("none-new", { created_at: "2026-02-01T00:00:00Z" }),
+      task("done-b", { status: "Done", completed_at: "2026-02-02T00:00:00Z" }),
+    ]);
+    expect(list.map((x) => x.id)).toEqual(["soon", "late", "none-new", "none-old", "done-b", "done-a"]);
+  });
+
+  it("is overdue once its time has passed, a day's task once the day is over, and never when done or undated", () => {
+    const now = new Date("2026-03-01T12:00:00Z");
+    expect(overdue(task("a", { due_at: "2026-03-01T11:00:00Z" }), now)).toBe(true);
+    expect(overdue(task("b", { due_at: "2026-03-01T13:00:00Z" }), now)).toBe(false);
+    expect(overdue(task("c", { due_at: "2026-03-01T00:00:00Z", all_day: true }), now)).toBe(false);
+    expect(overdue(task("d", { due_at: "2026-02-28T00:00:00Z", all_day: true }), now)).toBe(true);
+    expect(overdue(task("e", { due_at: "2026-02-01T00:00:00Z", status: "Done" }), now)).toBe(false);
+    expect(overdue(task("f"), now)).toBe(false);
+  });
+
+  it("makes a day's task of a day alone and a timed one of a day and a time", () => {
+    expect(dueFrom("2026-03-04", "")).toEqual({ due_at: "2026-03-04T00:00:00.000Z", all_day: true });
+    expect(dueFrom("", "10:00")).toEqual({ due_at: null, all_day: false });
+    const timed = dueFrom("2026-03-04", "10:30");
+    expect(timed.all_day).toBe(false);
+    expect(new Date(timed.due_at as string).getTime()).toBe(new Date("2026-03-04T10:30").getTime());
   });
 });

@@ -9,7 +9,8 @@ import { useState } from "react";
 import { Button, Input, Label } from "@ferrum/kit/primitives";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@ferrum/kit/primitives";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@ferrum/kit/primitives";
-import { api, errorMessage, isolate, relativeTime, t } from "@ferrum/client";
+import { api, docPath, errorMessage, isolate, newKey, relativeTime, t } from "@ferrum/client";
+import { useMe } from "@ferrum/records";
 import { announce, cn, toast } from "@ferrum/kit";
 import { CALENDAR, parseGuests, subscriptionState, TONES, toneVar, type Cal } from "./lib/calendar";
 
@@ -209,6 +210,9 @@ function CalendarDialog({ kind, cal, mine, onClose, onDone }: { kind: Kind; cal?
   const [moveTo, setMoveTo] = useState(mine.find((m) => m.is_default)?.id ?? "");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // Add holidays: the workspace's list first; an address of one's own is the way beside it.
+  const [other, setOther] = useState(false);
+  const picking = kind === "holidays" && !other;
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
@@ -271,14 +275,15 @@ function CalendarDialog({ kind, cal, mine, onClose, onDone }: { kind: Kind; cal?
                       : t("Its colour shows on its events in every view.")}
             </DialogDescription>
           </DialogHeader>
-          {subscribing && (
+          {picking && <HolidayPicker mine={mine} onAdded={() => { onDone(); onClose(); }} onOther={() => setOther(true)} />}
+          {subscribing && !picking && (
             <div className="grid gap-1.5">
               <Label htmlFor="cal-url">{t("Address")}</Label>
               <Input id="cal-url" type="url" inputMode="url" autoFocus required dir="ltr" placeholder="https://… .ics" value={url} maxLength={2000} onChange={(e) => setUrl(e.target.value)} />
               <p className="text-xs text-muted-foreground">{t("If the address has a private key in it, keep it to yourself: after this it is shown only by its site.")}</p>
             </div>
           )}
-          {(kind === "new" || kind === "rename" || subscribing) && (
+          {(kind === "new" || kind === "rename" || (subscribing && !picking)) && (
             <>
               <div className="grid gap-1.5">
                 <Label htmlFor="cal-name">{t("Name")}</Label>
@@ -377,12 +382,91 @@ function CalendarDialog({ kind, cal, mine, onClose, onDone }: { kind: Kind; cal?
             <Button type="button" variant="outline" onClick={onClose}>
               {t("Cancel")}
             </Button>
-            <Button type="submit" disabled={busy || ((kind === "new" || kind === "rename") && !name.trim()) || (subscribing && !url.trim())} variant={kind === "delete" ? "destructive" : "default"}>
+            {!picking && <Button type="submit" disabled={busy || ((kind === "new" || kind === "rename") && !name.trim()) || (subscribing && !url.trim())} variant={kind === "delete" ? "destructive" : "default"}>
               {busy ? (subscribing ? t("Reading the calendar…") : t("Saving…")) : kind === "delete" ? (cal?.subscription ? t("Unsubscribe") : t("Delete")) : subscribing ? t("Subscribe") : t("Save")}
-            </Button>
+            </Button>}
           </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+interface Holiday {
+  id: string;
+  region: string;
+  publisher?: string | null;
+}
+
+/** The holiday calendars the workspace offers, searchable, each added in one press; "Use another address" keeps the field. */
+export function HolidayPicker({ mine, onAdded, onOther }: { mine: Cal[]; onAdded: () => void; onOther: () => void }) {
+  const me = useMe().data?.user;
+  const manager = !!me && (me.is_admin || (me.roles ?? []).includes("Comms Manager"));
+  const list = useQuery({
+    queryKey: ["calendar", "holidays"],
+    queryFn: ({ signal }) => api.get<{ rows: Holiday[] }>(docPath("HolidayCalendar"), { filters: JSON.stringify([["enabled", "=", true]]), sort: "region asc", fields: "id,region,publisher", limit: 500 }, signal).then((r) => r.rows),
+    retry: false,
+  });
+  const [find, setFind] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const added = new Set(mine.map((c) => c.subscription?.holiday).filter(Boolean) as string[]);
+  const shown = (list.data ?? []).filter((h) => h.region.toLowerCase().includes(find.trim().toLowerCase()));
+  const add = async (h: Holiday) => {
+    setBusy(h.id);
+    try {
+      await api.post(docPath("HolidayCalendar", h.id, "actions", "subscribe"), {}, { idempotencyKey: newKey() });
+      toast(t("Added. Its days appear within a minute."));
+      announce(t("Added. Its days appear within a minute."));
+      onAdded();
+    } catch (e) {
+      toast(errorMessage(e), "error");
+      setBusy(null);
+    }
+  };
+  return (
+    <div className="grid gap-3">
+      {list.isPending ? (
+        <p className="text-sm text-muted-foreground">{t("Loading…")}</p>
+      ) : list.isError ? (
+        <p className="text-sm">
+          {isolate(errorMessage(list.error))}{" "}
+          <Button type="button" size="xs" variant="outline" onClick={() => void list.refetch()}>
+            {t("Retry")}
+          </Button>
+        </p>
+      ) : (list.data ?? []).length === 0 ? (
+        <>
+          <p className="text-sm text-muted-foreground">{t("Your workspace offers no holiday calendars yet.")}</p>
+          {manager && <p className="text-xs text-muted-foreground">{t("As a Comms Manager you can add them as Holiday Calendar records.")}</p>}
+        </>
+      ) : (
+        <>
+          <div className="grid gap-1.5">
+            <Label htmlFor="holiday-find">{t("Find a country or region")}</Label>
+            <Input id="holiday-find" value={find} onChange={(e) => setFind(e.target.value)} />
+          </div>
+          <ul className="grid max-h-64 gap-1 overflow-y-auto" aria-label={t("Holiday calendars")}>
+            {shown.length === 0 && <li className="text-sm text-muted-foreground">{t("Nothing matches.")}</li>}
+            {shown.map((h) => (
+              <li key={h.id} className="flex items-center justify-between gap-2 text-sm">
+                <span className="min-w-0">
+                  {isolate(h.region)} {h.publisher && <span className="text-xs text-muted-foreground">{isolate(h.publisher)}</span>}
+                </span>
+                {added.has(h.id) ? (
+                  <span className="text-xs text-muted-foreground">{t("Added")}</span>
+                ) : (
+                  <Button type="button" size="xs" disabled={busy !== null} aria-label={t("Add {region}", { region: h.region })} onClick={() => void add(h)}>
+                    {t("Add")}
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <Button type="button" variant="ghost" size="xs" className="justify-self-start" onClick={onOther}>
+        {t("Use another address")}
+      </Button>
+    </div>
   );
 }

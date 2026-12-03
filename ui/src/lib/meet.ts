@@ -16,6 +16,42 @@ export interface MeetPass {
   title: string;
   /** A room's guest link (this app's path), while it has one. */
   guest_path?: string | null;
+  /** This person's own identity in the call (what a host's Mute and Remove name). */
+  identity?: string;
+  /** The meeting record the host's controls act on (`Meeting`). */
+  meeting?: string;
+  /** Whether this person is a host of the meeting. */
+  host?: boolean;
+  /** Who may record: Everyone, or Hosts only. */
+  recording_by?: string;
+  /** The waiting room: Guests wait until a host lets them in (empty or Off: no one waits). */
+  lobby?: string;
+}
+
+/** What a host may do to one person in the call: never to oneself (they leave instead), nothing as a guest of the room. */
+export function controlsFor(host: boolean, me: string | undefined, participant: string): { mute: boolean; remove: boolean } {
+  const others = host && !!participant && participant !== me;
+  return { mute: others, remove: others };
+}
+
+/** Whether this person may start and stop a recording: everyone, or only hosts when the meeting says so. */
+export const mayRecord = (host: boolean | undefined, by: string | undefined) => by !== "Hosts" || !!host;
+
+/** A guest's answer, by what came back: a pass, the knock's "wait", or why not. `knocked`: they hold a knock. */
+export type GuestState = "pass" | "waiting" | "refused" | "expired" | "failed";
+export function guestState(answer: { status?: number; waiting?: boolean; token?: string }, knocked: boolean): GuestState {
+  if (answer.waiting === true) return "waiting";
+  if (typeof answer.token === "string") return "pass";
+  if (answer.status === 403) return "refused";
+  if (answer.status === 404 && knocked) return "expired";
+  return "failed";
+}
+
+/** A person waiting to be let in (`GET …/knocks`). */
+export interface Knock {
+  id: string;
+  name: string;
+  waiting_since: string;
 }
 
 /** Whether the operator set up meetings (a LiveKit server). */
@@ -121,5 +157,176 @@ export function recordingWords(r: Pick<Recording, "status" | "ended_at" | "locat
       return t("Stopped at the server's limit");
     default:
       return r.ended_at ? "Ended" : r.status;
+  }
+}
+
+// ───────────── raise hand, reactions and layout (LiveKit's data channel; no server) ─────────────
+
+export const HAND_TOPIC = "ferrum.hand";
+export const REACTION_TOPIC = "ferrum.reaction";
+/** The most a message on these topics may weigh; anything larger is ignored. */
+export const MAX_MESSAGE = 256;
+/** How long a raised hand stays without being sent again (it is sent every 20 seconds while up). */
+export const HAND_STALE_MS = 60_000;
+export const HAND_REPEAT_MS = 20_000;
+/** The reactions on offer: nothing else is ever shown. */
+export const PALETTE = ["👍", "👏", "❤️", "😂", "😮", "🎉"] as const;
+
+/** A raised hand: when it went up (the sender's word) and when it was last heard (ours). */
+export interface Hand {
+  at: number;
+  seen: number;
+}
+export type Hands = ReadonlyMap<string, Hand>;
+
+const decode = (bytes: Uint8Array): unknown => {
+  if (bytes.byteLength > MAX_MESSAGE) return null;
+  try {
+    return JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return null;
+  }
+};
+
+/** The hands still fresh at `now`. */
+export const pruneHands = (state: Hands, now: number): Hands => new Map([...state].filter(([, h]) => now - h.seen < HAND_STALE_MS));
+
+/** The hands after one message from `from` (LiveKit's identity of the sender, never the message's own say) at `now`;
+ *  `null` means the sender left. Anything else than `{up: boolean, at: number}` is ignored; entries not heard for a minute go. */
+export function hands(state: Hands, message: Uint8Array | null, from: string, now: number): Hands {
+  const next = new Map(pruneHands(state, now));
+  if (message === null) {
+    next.delete(from);
+    return next;
+  }
+  const m = decode(message);
+  if (typeof m !== "object" || m === null) return next;
+  const { up, at } = m as { up?: unknown; at?: unknown };
+  if (up === false) next.delete(from);
+  else if (up === true && typeof at === "number" && Number.isFinite(at)) next.set(from, { at: Math.min(at, now), seen: now });
+  return next;
+}
+
+/** Who has a hand up, the first to raise it first. */
+export const raisedOrder = (state: Hands): string[] => [...state].sort((a, b) => a[1].at - b[1].at || (a[0] < b[0] ? -1 : 1)).map(([who]) => who);
+
+/** What a hand message says, to send. */
+export const handMessage = (up: boolean, at: number) => new TextEncoder().encode(JSON.stringify(up ? { up, at } : { up }));
+
+/** The emoji a reaction message carries, when it is one of the palette's and small enough; else none. */
+export function acceptReaction(bytes: Uint8Array): string | null {
+  const m = decode(bytes);
+  const emoji = typeof m === "object" && m !== null ? (m as { emoji?: unknown }).emoji : undefined;
+  return typeof emoji === "string" && (PALETTE as readonly string[]).includes(emoji) ? emoji : null;
+}
+
+export const reactionMessage = (emoji: string) => new TextEncoder().encode(JSON.stringify({ emoji }));
+
+export type Layout = "auto" | "grid" | "speaker";
+export const LAYOUTS: Layout[] = ["auto", "grid", "speaker"];
+const LAYOUT_KEY = "ferrum.meet.layout";
+
+/** The layout this browser keeps (default Automatic); storage may be absent or refuse. */
+export function savedLayout(): Layout {
+  try {
+    const v = localStorage.getItem(LAYOUT_KEY);
+    return (LAYOUTS as string[]).includes(v ?? "") ? (v as Layout) : "auto";
+  } catch {
+    return "auto";
+  }
+}
+export function saveLayout(layout: Layout) {
+  try {
+    localStorage.setItem(LAYOUT_KEY, layout);
+  } catch {
+    /* kept for this visit only */
+  }
+}
+
+/** What the stage shows: the grid, or one tile in focus (the rest in the carousel). `screen` is a shared screen's tile,
+ *  `pinned` a tile someone pinned, `speaker` the one who spoke last (kept while nobody speaks). */
+export function stageFor(layout: Layout, tiles: { screen?: string | null; pinned?: string | null; speaker?: string | null }): { mode: "grid" | "focus"; focus: string | null } {
+  if (layout === "grid") return { mode: "grid", focus: null };
+  const focus = tiles.screen ?? tiles.pinned ?? (layout === "speaker" ? (tiles.speaker ?? null) : null);
+  return focus ? { mode: "focus", focus } : { mode: "grid", focus: null };
+}
+
+// ───────────── breakout rooms (Comms' Meeting operations open_breakouts, close_breakouts, broadcast) ─────────────
+
+export const BREAKOUTS_TOPIC = "ferrum.breakouts";
+/** After the rooms close, how long a person has before they are returned to the main room. */
+export const RETURN_SECONDS = 30;
+
+/** What Comms answers of the rooms (`GET …/breakouts`): hosts also get who sits where. */
+export interface Breakouts {
+  open: boolean;
+  rooms: { n: number; name: string }[];
+  seat: number | null;
+  self_select: boolean;
+  message: { text: string; at: string } | null;
+  host: boolean;
+  seats?: Record<string, number>;
+}
+
+/** Whom a seat belongs to, as the server keys it (Comms' `who`): a member's user id, a guest of a room or event whole. */
+export function whoOf(identity: string): string {
+  const i = identity.lastIndexOf(".");
+  if (i < 0) return identity;
+  return identity.startsWith("guest.") && identity.split(".").length === 2 ? identity : identity.slice(0, i);
+}
+
+/** Seats everyone but `me` (the host) round-robin over a shuffled list, one seat per person (`who`), so that rooms differ
+ *  in size by at most one. `shuffle` is injected so that tests are not random. */
+export function seatAutomatically(
+  identities: string[],
+  rooms: number,
+  me: string,
+  shuffle: <T>(items: T[]) => T[] = (items) => [...items].sort(() => Math.random() - 0.5),
+): Record<string, number> {
+  const mine = whoOf(me);
+  const people = [...new Set(shuffle(identities.map(whoOf).filter((w) => w !== mine)))];
+  const seats: Record<string, number> = {};
+  people.forEach((w, i) => (seats[w] = (i % Math.max(rooms, 1)) + 1));
+  return seats;
+}
+
+/** One person's place in the rooms. */
+export type BreakoutState =
+  | { step: "main" }
+  | { step: "invited"; room: number | "choose" }
+  | { step: "moving"; room: number }
+  | { step: "in"; room: number }
+  | { step: "returning"; seconds: number };
+
+export type BreakoutEvent =
+  /** The server's answer about the rooms (a poke, a connection, a timer asked for it). */
+  | { type: "fetched"; open: boolean; seat: number | null }
+  | { type: "join"; room: number }
+  | { type: "joined" }
+  /** A pass was refused: stay where we were, the screen shows the server's words. */
+  | { type: "refused" }
+  | { type: "back" }
+  | { type: "tick" }
+  /** The room was shut under us. */
+  | { type: "shut" };
+
+/** The arrows of the person's state: a failed fetch is no event at all, so the state is kept. */
+export function breakoutStep(s: BreakoutState, e: BreakoutEvent): BreakoutState {
+  switch (e.type) {
+    case "fetched":
+      if (s.step === "main" || s.step === "invited") return e.open ? { step: "invited", room: e.seat ?? "choose" } : { step: "main" };
+      if (s.step === "in" && !e.open) return { step: "returning", seconds: RETURN_SECONDS };
+      return s;
+    case "join":
+      return s.step === "invited" || s.step === "in" ? { step: "moving", room: e.room } : s;
+    case "joined":
+      return s.step === "moving" ? { step: "in", room: s.room } : s;
+    case "refused":
+      return s.step === "moving" ? { step: "invited", room: s.room } : s;
+    case "tick":
+      return s.step === "returning" ? (s.seconds <= 1 ? { step: "main" } : { step: "returning", seconds: s.seconds - 1 }) : s;
+    case "back":
+    case "shut":
+      return s.step === "in" || s.step === "returning" ? { step: "main" } : s;
   }
 }

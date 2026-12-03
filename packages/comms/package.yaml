@@ -1,5 +1,5 @@
 package: comms
-version: 0.13.0
+version: 0.13.5
 label: Communication
 description: Mail (accounts, threaded communications on any record, templates, inbound mail), team chat and calendars with ICS.
 # The people mail goes to and the address book calendar and contacts apps read (Ferrum
@@ -11,7 +11,7 @@ modules:
     label: Communication
     icon: mail
     order: 40
-    items: [Communication, CalendarEvent, EmailTemplate, EmailAccount, EmailGroup, EmailGroupMember, ChatChannel, ChatMessage, ChatStatus, ChatWebhook, Meeting,
+    items: [Communication, CalendarEvent, EmailTemplate, EmailAccount, EmailGroup, EmailGroupMember, ChatChannel, ChatMessage, ChatStatus, ChatWebhook, Meeting, CalendarTask, HolidayCalendar,
             CommsSettings, HostedMailbox, SharedMailbox, report:email_activity, report:chat_activity]
 
 # What a personal-data request exports and erases for a person (their email): the messages they
@@ -22,6 +22,7 @@ personal_data:
   - {entity: ChatStatus, match: person, erase: [person, emoji, text]}
   - {entity: EmailGroupMember, match: email, erase: [email, member_name]}
   - {entity: CalendarFeed, match: person, erase: [person]}
+  - {entity: CalendarTask, match: owner, erase: [owner, subject, notes]}
 roles:
   - name: Comms User
     description: Sends mail from the records they can read, chats with colleagues and keeps a calendar.
@@ -31,6 +32,9 @@ roles:
       - {entity: EmailTemplate, read: true}
       - {entity: CalendarEvent, read: true, write: true, create: true, delete: true, if_owner: true}
       - {entity: Calendar, read: true, if_owner: true}
+      - {entity: HolidayCalendar, read: true}
+      # Their own to-dos: nobody else sees them.
+      - {entity: CalendarTask, read: true, write: true, create: true, delete: true, if_owner: true}
       # The channels they are in and those channels' messages (what chat's operations act on; also their search and agent).
       - {entity: ChatChannel, read: true, create: true, via: members.member}
       - {entity: ChatMessage, read: true, via: channel.members.member}
@@ -48,6 +52,7 @@ roles:
     description: Email accounts and their credentials, templates, mailing lists and every communication.
     permissions:
       - {entity: Meeting, read: true}
+      - {entity: HolidayCalendar, read: true, write: true, create: true, delete: true, export: true, import: true}
       - {entity: Communication, read: true, write: true, create: true, delete: true, export: true}
       - {entity: EmailAccount, read: true, write: true, create: true, delete: true}
       - {entity: EmailTemplate, read: true, write: true, create: true, delete: true, export: true, import: true}
@@ -64,4 +69,4 @@ roles:
       - {entity: ChatMessage, read: true, write: true, create: true, delete: true, export: true}
       - {entity: ChatStatus, read: true, write: true, delete: true}
       - {entity: ChatWebhook, read: true, write: true, create: true, delete: true}
-export_tables: [comms_reminder_log, comms_meeting, comms_mail_route, comms_mail_filing, comms_meeting_denied]
+export_tables: [comms_reminder_log, comms_meeting, comms_mail_route, comms_mail_filing, comms_meeting_denied, comms_meeting_knock]

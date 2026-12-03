@@ -30,7 +30,11 @@ async fn dns(name: String, value: String) -> std::net::SocketAddr {
             answer.metadata.recursion_available = true;
             answer.add_query(q);
             if found {
-                answer.add_answers(vec![Record::from_rdata(Name::from_ascii(&name).unwrap(), 60, RData::TXT(TXT::new(vec![value.clone()])))]);
+                answer.add_answers(vec![Record::from_rdata(
+                    Name::from_ascii(&name).unwrap(),
+                    60,
+                    RData::TXT(TXT::try_new(std::iter::once(value.clone().into_bytes())).unwrap()),
+                )]);
             } else {
                 answer.metadata.response_code = ResponseCode::NXDomain;
             }

@@ -7,7 +7,10 @@
 
 use crate::meet::{self, room_name};
 use crate::util::{self, s};
+use crate::{breakouts, lobby};
 use async_trait::async_trait;
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use ferrum_kernel::jobs::{Job, JobHandler, NewJob};
 use ferrum_kernel::{Ctx, Doc, DocHook, Error, HookCtx, Kernel, Result, Tx};
 use serde_json::{Value, json};
@@ -16,6 +19,8 @@ use uuid::Uuid;
 pub const COMMAND: &str = "comms.meet_command";
 /// How long a removed person gets no new pass.
 const DENIED_HOURS: i64 = 6;
+/// How long closing breakout rooms waits between telling everyone and shutting the rooms.
+const CLOSING_SECONDS: u64 = 30;
 
 /// The meeting record of a call (`kind` room, channel or event, `source` its id): its id and who may record. Made on
 /// first use; two first joins at once make one (the unique room decides, the other reads it).
@@ -66,10 +71,9 @@ pub(crate) async fn is_host(k: &Kernel, tx: &mut Tx, ctx: &Ctx, kind: &str, sour
     })
 }
 
-/// Who an identity is, for a denial: the identity without its last part (a member's user id, a named guest's
-/// `guest.<address in hex>`).
+/// Who an identity is, for a denial and for a breakout seat (`breakouts::who`).
 fn who_of(identity: &str) -> &str {
-    identity.rsplit_once('.').map_or(identity, |(who, _)| who)
+    breakouts::who(identity)
 }
 
 /// Whether `who` was removed from `room` and may not come back yet.
@@ -95,7 +99,8 @@ pub struct MeetingHook;
 #[async_trait]
 impl DocHook for MeetingHook {
     async fn action(&self, hc: &mut HookCtx<'_>, name: &str, doc: &Doc, params: &Value) -> Result<Option<Value>> {
-        if !matches!(name, "mute" | "remove" | "end" | "set_recording") {
+        if !matches!(name, "mute" | "remove" | "end" | "set_recording" | "set_lobby" | "admit" | "refuse" | "open_breakouts" | "close_breakouts" | "broadcast")
+        {
             return Ok(None);
         }
         let kind = s(doc, "meeting_kind").unwrap_or_default().to_string();
@@ -113,6 +118,41 @@ impl DocHook for MeetingHook {
                 .ok_or_else(|| Error::field("by", "Everyone or Hosts"))?;
             hc.kernel.update_tx(&util::sys(hc.ctx), hc.tx, "Meeting", meeting, util::obj(json!({"recording_by": by})), None).await?;
             return Ok(Some(json!({"recording_by": by})));
+        }
+        if name == "set_lobby" {
+            let mode =
+                params.get("mode").and_then(Value::as_str).filter(|m| matches!(*m, "Off" | "Guests")).ok_or_else(|| Error::field("mode", "Off or Guests"))?;
+            hc.kernel.update_tx(&util::sys(hc.ctx), hc.tx, "Meeting", meeting, util::obj(json!({"lobby": mode})), None).await?;
+            return Ok(Some(json!({"lobby": mode})));
+        }
+        if matches!(name, "admit" | "refuse") {
+            let knock = params.get("knock").and_then(Value::as_str).unwrap_or_default();
+            return Ok(Some(lobby::decide(hc.tx, hc.ctx.tenant, &room, knock, name == "admit", hc.ctx.user).await?));
+        }
+        if matches!(name, "open_breakouts" | "close_breakouts" | "broadcast") {
+            // The plan is on the meeting; the meeting server is told after the commit, by the same job as a host's control.
+            let (answer, plan, command) = match name {
+                "open_breakouts" => {
+                    let (plan, command) = breakouts::open(doc, params)?;
+                    (json!({"rooms": plan["rooms"].as_array().map_or(0, Vec::len)}), Some(plan), Some(command))
+                }
+                "close_breakouts" => match breakouts::close(doc) {
+                    Some((plan, command)) => (json!({"closed": true}), Some(plan), Some(command)),
+                    None => (json!({"closed": true}), None, None),
+                },
+                _ => {
+                    let (plan, command) = breakouts::broadcast(doc, params)?;
+                    (json!({"sent": true}), Some(plan), Some(command))
+                }
+            };
+            if let (Some(plan), Some(mut command)) = (plan, command) {
+                hc.kernel.update_tx(&util::sys(hc.ctx), hc.tx, "Meeting", meeting, util::obj(json!({"breakouts": plan})), None).await?;
+                command["room"] = json!(room);
+                let mut job = NewJob::new(COMMAND, command);
+                job.max_attempts = 5;
+                ferrum_kernel::jobs::enqueue(hc.tx, hc.ctx.tenant, Some(hc.ctx.user), job).await?;
+            }
+            return Ok(Some(answer));
         }
         let identity = if name == "end" {
             String::new()
@@ -202,6 +242,43 @@ impl JobHandler for MeetCommand {
                 Err(e) if gone(&e) => json!({"gone": true}),
                 Err(e) => return Err(e),
             },
+            // Breakout rooms: a poke carries no instruction (browsers ask Comms what is true now); closing pokes every room,
+            // waits half a minute so that people are back in the main room, then shuts the rooms of the plan.
+            "poke" | "close" => {
+                let rooms: Vec<String> = p["rooms"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+                let (srv, gn) = (&server, &gone);
+                let poke = |target: String| {
+                    let body = json!({"room": target, "data": STANDARD.encode("{}"), "kind": "RELIABLE", "topic": "ferrum.breakouts"});
+                    async move {
+                        match crate::meetings::twirp(k, srv, "RoomService", "SendData", body, &target).await {
+                            Err(e) if !gn(&e) => Err(e),
+                            _ => Ok(()),
+                        }
+                    }
+                };
+                if command == "poke" {
+                    for r in &rooms {
+                        poke(r.clone()).await?;
+                    }
+                    json!({"poked": rooms.len()})
+                } else if job.resumed["poked"] != json!(true) {
+                    for r in &rooms {
+                        poke(r.clone()).await?;
+                    }
+                    job.progress(k, json!({"poked": true})).await?;
+                    return Err(Error::Wait("the rooms are closing".into(), CLOSING_SECONDS));
+                } else {
+                    let mut shut = 0;
+                    for r in rooms.iter().filter(|r| r.as_str() != room) {
+                        match crate::meetings::twirp(k, &server, "RoomService", "DeleteRoom", json!({"room": r}), r).await {
+                            Ok(_) => shut += 1,
+                            Err(e) if gone(&e) => {}
+                            Err(e) => return Err(e),
+                        }
+                    }
+                    json!({"shut": shut})
+                }
+            }
             other => return Err(Error::invalid(format!("unknown meeting command {other}"))),
         };
         Ok(done)

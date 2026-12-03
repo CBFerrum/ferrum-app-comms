@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Checkbox } from "@ferrum/kit/primitives";
 import { errorMessage, relativeTime, t as tr, isolate } from "@ferrum/client";
 import { cn, confirmDialog, ListSkeleton, SelectionToolbar, StatePanel, toast } from "@ferrum/kit";
+import { ImportanceMark } from "./MailReceipt";
 import { Failure } from "./States";
 import { useMailActions } from "./MailActions";
 import { exportMessages } from "./MailTransfer";
@@ -21,10 +22,10 @@ import { ALL_MAIL, LARGEST, SAVED, STARRED, folderName, isVirtual, purgeLine } f
 import { ruleFromQuery, type Rule } from "./lib/filters";
 import { buildFilter, hasMark, rememberSearch, tokenize } from "./lib/search";
 import { fullDate, listDate, senderLabel } from "./lib/list";
-import { busyWith, byRole, conversationRows, jmap, keyAction, keptDrafts, dropDraft, messagesIn, type Draft, type EmailSummary, type Mailbox, type MailKey, type Row } from "./lib/mail";
+import { MARK_PROPERTIES, busyWith, byRole, conversationRows, importanceOf, jmap, keyAction, keptDrafts, dropDraft, messagesIn, type Draft, type EmailSummary, type Mailbox, type MailKey, type Row } from "./lib/mail";
 
 const PAGE = 50;
-const LIST_PROPERTIES = ["id", "threadId", "mailboxIds", "keywords", "from", "to", "subject", "receivedAt", "preview", "hasAttachment"];
+const LIST_PROPERTIES = ["id", "threadId", "mailboxIds", "keywords", "from", "to", "subject", "receivedAt", "preview", "hasAttachment", ...MARK_PROPERTIES];
 
 export interface ListProps {
   account: string;
@@ -540,6 +541,7 @@ function MailRow(p: {
               )}
             </span>
             {starred && <Star className="size-3.5 shrink-0 fill-warning text-warning" aria-label={tr("Starred")} />}
+            {importanceOf(m) && <ImportanceMark of={importanceOf(m)!} />}
             {m.hasAttachment && <Paperclip className="size-3.5 shrink-0 text-muted-foreground" aria-label={tr("Has attachments")} />}
             <time className={cn("shrink-0 text-xs", m.unread ? "font-medium text-foreground" : "text-muted-foreground")} dateTime={m.receivedAt} title={fullDate(m.receivedAt)}>
               {isolate(listDate(m.receivedAt))}
