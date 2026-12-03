@@ -7,7 +7,7 @@
 
 <br>
 
-[![Version](https://img.shields.io/badge/version-0.35.0-2563eb?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.36.0-2563eb?style=flat-square)](CHANGELOG.md)
 [![Licence: AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-blue?style=flat-square)](LICENSE)
 [![Ferrum platform](https://img.shields.io/badge/runs%20on-Ferrum-2f5bea?style=flat-square)](https://github.com/CBFerrum/Ferrum)
 [![CI](https://github.com/CBFerrum/ferrum-app-comms/actions/workflows/ci.yml/badge.svg)](https://github.com/CBFerrum/ferrum-app-comms/actions/workflows/ci.yml)
@@ -41,7 +41,7 @@ chat tool and a video meeting service, and it keeps every message about a record
 
 | | |
 |---|---|
-| 📦 **Version** | 0.35.0 |
+| 📦 **Version** | 0.36.0 |
 | 🖥️ **Kind** | Its own interface: four shell apps at `/mail/`, `/chat/`, `/calendar/` and `/meet/` |
 | ➕ **What it adds** | 19 entities in one package, 3 roles, 2 reports, 4 launcher apps, 3 intents, a side panel, bar search, 10 kinds of notification, 2 public pages |
 | 🧱 **Depends on** | The platform's `core` and `contacts` packages. Nothing else is required |
@@ -494,7 +494,7 @@ Mail and Calendar are compared with Gmail and Google Calendar in Google Workspac
 | Phishing and sender-check warnings | ✅ | ✅ | ✅ | ✅ | 🟡 |
 | Spam filtering and reporting | 🟡 ¹ | ✅ | ✅ | ✅ | 🟡 |
 | Virus scanning of attachments | ❌ | ✅ | ✅ | ✅ | 🟡 |
-| Read receipts | ❌ | ✅ | ✅ | ✅ | 🟡 |
+| Read receipts | 🟡 | ✅ | ✅ | ✅ | 🟡 |
 | Send importance (high, low) | ❌ | ❌ | ✅ | ✅ | ❌ |
 | Shared mailboxes | 🟡 ² | ✅ | ✅ | ✅ | 🟡 |
 | Delegate access to your own mailbox | ❌ | ✅ | ✅ | ✅ | 🟡 |
@@ -534,7 +534,7 @@ Mail and Calendar are compared with Gmail and Google Calendar in Google Workspac
 | CalDAV for phone and desktop programs | ✅ | ✅ | ❌ | ✅ | ✅ |
 | Public holidays in one click | 🟡 ¹ | ✅ | ✅ | ✅ | 🟡 |
 | Booking pages for outsiders | 🟡 ² | ✅ | ✅ | ✅ | ✅ |
-| Tasks and to-dos | ❌ | ✅ | ✅ | ✅ | ✅ |
+| Tasks and to-dos | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Event linked to a business record | ✅ | ❌ | ❌ | 🟡 | ❌ |
 | Native mobile apps | ❌ | ✅ | ✅ | ✅ | ✅ |
 | Self-hosted and open source | ✅ | ❌ | ❌ | ❌ | ✅ |
@@ -586,10 +586,10 @@ Mail and Calendar are compared with Gmail and Google Calendar in Google Workspac
 | Chat inside the call | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Captions | 🟡 ¹ | ✅ | ✅ | ✅ | 🟡 |
 | Recording | 🟡 ² | ✅ | ✅ | ✅ | 🟡 |
-| Raise hand and reactions | ❌ | ✅ | ✅ | ✅ | ✅ |
-| Waiting room or lobby | ❌ | ✅ | ✅ | ✅ | ✅ |
+| Raise hand and reactions | 🟡 | ✅ | ✅ | ✅ | ✅ |
+| Waiting room or lobby | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Host controls (mute others, remove, end for all) | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Breakout rooms | ❌ | ✅ | ✅ | ✅ | ✅ |
+| Breakout rooms | 🟡 | ✅ | ✅ | ✅ | ✅ |
 | Background blur | ❌ | ✅ | ✅ | ✅ | ✅ |
 | Choice of layouts | 🟡 | ✅ | ✅ | ✅ | ✅ |
 | Dial in by phone | ❌ | ✅ | ✅ | ✅ | 🟡 |
@@ -628,6 +628,7 @@ Mail and Calendar are compared with Gmail and Google Calendar in Google Workspac
 ### ✅ Recently shipped
 
 - [x] **0.27.0**: Upkeep runs one workspace at a time, on whichever replica is free; a failure is kept for the workspace's administrators.
+- [x] **0.36.0**: A waiting room and breakout rooms for meetings, raise hand and reactions, personal tasks with a reminder, public holiday calendars in one press, importance and read receipts on mail from records, one-click unsubscribe headers for bulk mail, and a contract on every visible action.
 - [x] **0.35.0**: Meet hosts: mute, remove, end for everyone and who may record, as operations; passes last minutes.
 - [x] **0.34.0**: Incoming webhooks for Chat, and posting a message as a declared operation.
 - [x] **0.33.0**: Link previews in Chat, fetched by the server without reaching private networks; one switch turns them off.
@@ -666,7 +667,6 @@ Mail and Calendar are compared with Gmail and Google Calendar in Google Workspac
 - [ ] A screen-reader audit of all four apps.
 
 **Calendar**
-- [ ] Tasks and to-dos.
 - [ ] Public holidays from the workspace's own working calendar.
 - [ ] A room's own calendar view, and a room that declines when there are too many people.
 
@@ -674,12 +674,10 @@ Mail and Calendar are compared with Gmail and Google Calendar in Google Workspac
 - [ ] Pictures in link previews (needs the platform's file services to keep a copy).
 
 **Meet**
-- [ ] Raise hand and a waiting room.
 
 ### 🔭 Later
 
 **Mail**
-- [ ] Read receipts and send importance.
 - [ ] Follow-up nudges.
 - [ ] Offline reading.
 - [ ] Migration from another IMAP server.
@@ -799,7 +797,7 @@ CHANGELOG.md          what changed in each version
 
 ## 📜 Changelog
 
-Every release is described in [CHANGELOG.md](CHANGELOG.md). The latest is **0.35.0**.
+Every release is described in [CHANGELOG.md](CHANGELOG.md). The latest is **0.36.0**.
 
 ## 🤝 Contributing
 

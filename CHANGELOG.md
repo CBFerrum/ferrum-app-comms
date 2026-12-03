@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.36.0
+
+Database change: new entities Calendar Task and Holiday Calendar; Calendar gains `holiday_calendar`; Communication gains
+`importance` and `request_receipt`; Meeting gains `lobby` and `breakouts`; the tables `comms_meeting_knock` and the
+breakout plan (`sql/003`). Interface change: a People panel, a waiting room on the guest page, raise hand, reactions
+and layouts in a call, breakout rooms, Tasks in Calendar, an Add holidays picker, importance and receipt options in the
+mail composer. The package `comms` is 0.13.5.
+
+**Meet.** A host turns the waiting room on for guests (people outside the workspace): each waits until a host admits or
+refuses them, a decision is made once, and a pass is handed out once. Hosts split a call into 2 to 20 breakout rooms
+(they place people, or people choose), broadcast a message to all rooms and close them with a countdown; a pass for a
+breakout room is signed and a removed member gets none. Raise hand, reactions and a choice of layouts ride on the call's
+data channel. Every control is an action of the Meeting record with a contract, so a host's agent uses the same operations.
+
+**Calendar.** Personal tasks (one owner, an optional due time and one reminder, optionally pointing at a record the owner
+can read) and public holiday calendars the workspace keeps as data: a manager lists a feed, anyone in Comms adds it in one
+press, and the days arrive through the subscription's own upkeep. A task reminder's SQL no longer fails on its minutes.
+
+**Mail.** Importance (High, Low) and read receipts are set on mail sent from a record; a receipt is asked for with
+`Disposition-Notification-To` and answered with `MDN/send`. `comms.communication.create` takes an allow-listed `headers`
+parameter (the one-click unsubscribe pair), checked in one place for every caller, the system included.
+
+**One path for people and agents.** Retry, New Inbound Webhook URL and Sync Mail now carry contracts.
+
 ## 0.35.0
 
 Database change: a new entity, Meeting (one per call of a channel, an event or a room, made on the first join), and
