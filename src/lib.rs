@@ -29,6 +29,7 @@ pub mod outbound;
 pub mod preview;
 mod proposals;
 pub mod recur;
+mod remote_mail;
 mod reports;
 mod rooms;
 pub mod routes;
@@ -117,6 +118,7 @@ pub async fn maintenance_with(k: &Kernel, tenant: Uuid, mailboxes: &dyn MailboxC
         ("new mail", arrivals::run(k, tenant, ARRIVALS_BUDGET).await),
         ("mail retries", mail::retry_due(k, tenant, RETRY_BUDGET).await),
         ("mail polling", inbound::poll_due(k, tenant, mailboxes, POLL_BUDGET).await),
+        ("mailboxes by sign-in", remote_mail::poll_due(k, tenant, POLL_BUDGET).await),
         ("reminders", calendar::fire_reminders(k, tenant).await),
         ("task reminders", tasks::fire_task_reminders(k, tenant).await),
         ("calendar subscriptions", subscribe::run(k, tenant, SUBSCRIBE_BUDGET).await),

@@ -72,6 +72,9 @@ pub struct Account {
     pub uid_validity: i64,
     /// Mail the provider marked as spam is kept as spam here (`X-Spam-Flag`, `X-Spam-Status`).
     pub trust_spam_mark: bool,
+    /// `transport: Connection`: the connection whose sign-in reads and sends it (src/remote_mail.rs), and whose it is.
+    pub connection: Option<String>,
+    pub owner: Option<String>,
 }
 
 impl Account {
@@ -129,6 +132,8 @@ pub async fn load(k: &Kernel, tx: &mut Tx, tenant: Uuid, account: Uuid) -> Resul
         last_uid: int(&d, "last_uid"),
         uid_validity: int(&d, "uid_validity"),
         trust_spam_mark: b(&d, "trust_spam_mark"),
+        connection: s(&d, "connection").filter(|_| s(&d, "transport") == Some("Connection")).map(str::to_string),
+        owner: s(&d, "owner").map(str::to_string),
     }))
 }
 
@@ -153,25 +158,53 @@ pub struct AccountHook;
 
 #[async_trait]
 impl DocHook for AccountHook {
+    /// A person who is not a Comms Manager connects their own mailbox, by their own sign-in: it is theirs alone.
+    async fn before_validate(&self, hc: &mut HookCtx<'_>, doc: &mut Doc) -> Result<()> {
+        if !doc.contains_key("created_at") && !hc.ctx.is_system && !hc.ctx.roles.iter().any(|r| r == "Comms Manager") {
+            doc.insert("owner".into(), json!(hc.ctx.email.to_lowercase()));
+            doc.insert("transport".into(), json!("Connection"));
+        }
+        if crate::remote_mail::by_sign_in(doc) && !doc.contains_key("created_at") && s(doc, "owner").is_none() {
+            doc.insert("owner".into(), json!(hc.ctx.email.to_lowercase()));
+        }
+        Ok(())
+    }
+
+    async fn validate_change(&self, hc: &mut HookCtx<'_>, old: Option<&Doc>, doc: &Doc) -> Result<()> {
+        if !crate::remote_mail::by_sign_in(doc) {
+            return Ok(());
+        }
+        if old.is_some_and(|o| s(o, "connection") != s(doc, "connection")) {
+            return Err(Error::field("connection", "a mailbox's sign-in is chosen when it is connected, never changed"));
+        }
+        let Some(c) = s(doc, "connection") else { return Err(Error::field("connection", "say which sign-in reads this mailbox")) };
+        if old.is_none() {
+            crate::remote_mail::meta_of(hc.kernel, hc.ctx.tenant, c).await?;
+        }
+        Ok(())
+    }
+
     async fn validate(&self, hc: &mut HookCtx<'_>, doc: &Doc) -> Result<()> {
         let mut errors = Vec::new();
+        // A mailbox by sign-in has no mail server of its own to describe.
+        let by_server = !crate::remote_mail::by_sign_in(doc);
         let mut err = |f: &str, m: &str| errors.push(FieldError::new(f, m));
         for host in ["smtp_host", "imap_host"] {
             if s(doc, host).is_some_and(|h| !valid_host(h)) {
                 err(host, "enter a host name such as smtp.example.com (no https:// or spaces)");
             }
         }
-        if b(doc, "enable_outgoing") {
+        if b(doc, "enable_outgoing") && by_server {
             if s(doc, "smtp_host").is_none() {
                 err("smtp_host", "is required for sending");
             }
             if s(doc, "smtp_username").is_some() && !b(doc, "smtp_password") {
                 err("smtp_password", "set the SMTP password");
             }
-        } else if b(doc, "default_outgoing") {
+        } else if b(doc, "default_outgoing") && !b(doc, "enable_outgoing") {
             err("default_outgoing", "only an account that sends can be the default");
         }
-        if b(doc, "enable_incoming") {
+        if b(doc, "enable_incoming") && by_server {
             for f in ["imap_host", "imap_username"] {
                 if s(doc, f).is_none() {
                     err(f, "is required for receiving");

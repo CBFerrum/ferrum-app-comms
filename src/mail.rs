@@ -938,13 +938,20 @@ pub async fn deliver(k: &Kernel, tenant: Uuid, comm: Uuid) -> Result<Option<Stri
         doc.get("delivered_to").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
     // Storage that cannot be read now is a transient failure like an unreachable server.
     let outcome = match util::load_files(k, tenant, doc.get("attachments")).await {
-        Ok(files) => send_doc(k, &doc, account.as_ref(), files, &mut delivered).await,
+        Ok(files) => send_doc(k, tenant, &doc, account.as_ref(), files, &mut delivered).await,
         Err(e) => Err(SendError::transient(format!("attachments: {e}"))),
     };
     record(k, tenant, &doc, &settings, outcome, delivered).await.map(Some)
 }
 
-async fn send_doc(k: &Kernel, doc: &Doc, account: Option<&Account>, files: Vec<File>, delivered: &mut Vec<String>) -> std::result::Result<(), SendError> {
+async fn send_doc(
+    k: &Kernel,
+    tenant: Uuid,
+    doc: &Doc,
+    account: Option<&Account>,
+    files: Vec<File>,
+    delivered: &mut Vec<String>,
+) -> std::result::Result<(), SendError> {
     let list = |f: &str| mailboxes(s(doc, f)).map_err(SendError::permanent);
     let (to, cc, bcc) = (list("recipients")?, list("cc")?, list("bcc")?);
     let subject = s(doc, "subject").unwrap_or_default().to_string();
@@ -966,7 +973,11 @@ async fn send_doc(k: &Kernel, doc: &Doc, account: Option<&Account>, files: Vec<F
             if !acc.enable_outgoing {
                 return Err(SendError::permanent(format!("the email account {} does not send mail", acc.name)));
             }
-            let server = acc.smtp.as_ref().ok_or_else(|| SendError::permanent(format!("the email account {} has no SMTP host", acc.name)))?;
+            // A mailbox by sign-in sends through its owner's connection (src/remote_mail.rs), the same message.
+            let server = match acc.connection {
+                Some(_) => None,
+                None => Some(acc.smtp.as_ref().ok_or_else(|| SendError::permanent(format!("the email account {} has no SMTP host", acc.name)))?),
+            };
             let from = from_mailbox(acc).map_err(SendError::permanent)?;
             // Importance and a read receipt are the message's own choices, set here and not through `headers`: the
             // allow-list of extra headers does not change. The receipt always goes to the sender's own address.
@@ -997,7 +1008,12 @@ async fn send_doc(k: &Kernel, doc: &Doc, account: Option<&Account>, files: Vec<F
                 envelope_from,
             })
             .map_err(SendError::permanent)?;
-            smtp_send(server, &message).await
+            match server {
+                Some(server) => smtp_send(server, &message).await,
+                None => crate::remote_mail::send(k, tenant, acc, &message.formatted(), s(doc, "id").unwrap_or_default())
+                    .await
+                    .map_err(|(again, m)| if again { SendError::transient(m) } else { SendError::permanent(m) }),
+            }
         }
         // No account: the server's own mailer, one simple HTML mail per recipient (it cannot carry
         // threading headers, attachments or invitations).

@@ -316,6 +316,12 @@ pub async fn ingest(k: &Kernel, tenant: Uuid, account: &Account, raw: &[u8], tru
     store(k, &ctx, raw, truncated, Some(account), None).await
 }
 
+/// Stores a message read from a mailbox by sign-in as its owner (`ctx`), deduplicated by Message-ID against every other
+/// path; no app's route takes a person's own mail (src/remote_mail.rs).
+pub(crate) async fn ingest_personal(k: &Kernel, ctx: &Ctx, account: &Account, raw: &[u8]) -> Result<Ingested> {
+    store(k, ctx, raw, false, Some(account), None).await
+}
+
 /// Files a message from a person's hosted mailbox onto `record` (entity, id), deduplicated by
 /// Message-ID like received mail: Sent when it is from them, Received otherwise. `ctx` is the
 /// person with engine privileges (`util::elevated`), so the communication is theirs.
@@ -397,7 +403,7 @@ async fn store(k: &Kernel, ctx: &Ctx, raw: &[u8], truncated: bool, account: Opti
             None => false,
         };
         // Apps that registered an address this message is for take it (after it is stored); then no record is made of it here.
-        let taken = if account.is_some() && record.is_none() && !spam { crate::routes::matching(&mut tx, tenant, &mail).await? } else { vec![] };
+        let taken = if account.is_some_and(|a| a.connection.is_none()) && record.is_none() && !spam { crate::routes::matching(&mut tx, tenant, &mail).await? } else { vec![] };
         if parent.is_none()
             && !spam
             && let Some(account) = account.filter(|a| a.append_to.is_some())
@@ -707,7 +713,7 @@ pub async fn poll_due(k: &Kernel, tenant: Uuid, connector: &dyn MailboxConnector
     let started = Instant::now();
     let mut tx = k.db.tenant_tx(tenant).await?;
     let due: Vec<Uuid> = sqlx::query_scalar(
-        "select id from e_email_account where tenant_id = $1 and enable_incoming \
+        "select id from e_email_account where tenant_id = $1 and enable_incoming and coalesce(transport, 'Mail Server') <> 'Connection' \
          and (last_polled_at is null or last_polled_at + make_interval(mins => greatest(coalesce(poll_interval_minutes, 5), 1)::int) <= now() + interval '5 seconds') \
          order by last_polled_at nulls first limit 20",
     )

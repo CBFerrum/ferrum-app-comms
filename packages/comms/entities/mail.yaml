@@ -112,7 +112,8 @@
   module: communication
   title_field: account_name
   search_fields: [email_address]
-  description: "A mailbox: SMTP for sending, IMAP polling or an inbound webhook for receiving. Passwords are write-only secrets: reads only say whether one is set."
+  description: "A mailbox: SMTP for sending, IMAP polling or an inbound webhook for receiving, or a person's own mailbox at Google or Microsoft read and sent through their sign-in. Passwords are write-only secrets: reads only say whether one is set."
+  owner_fields: [owner]
   fields:
     - {name: account_name, type: data, required: true, unique: true, in_list: true}
     - {name: email_address, type: email, required: true, unique: true, in_list: true}
@@ -142,6 +143,11 @@
     - {name: uid_validity, type: int, label: UID Validity, read_only: true, no_copy: true}
     - {name: last_polled_at, type: datetime, read_only: true, no_copy: true}
     - {name: last_poll_error, type: text, read_only: true, no_copy: true}
+    - {name: transport, type: select, options: [Mail Server, Connection], default: Mail Server, required: true, in_list: true}
+    - {name: connection, type: data, max_length: 100, description: "With Connection: the connection whose sign-in reads and sends this mailbox"}
+    - {name: owner, type: email, read_only: true, in_list: true, description: "Whose own sign-in it uses; the mailbox is theirs to see"}
+    - {name: known_only, type: check, default: true, description: "Keep only mail to or from an address in the shared contacts"}
+    - {name: mail_cursor, type: data, max_length: 2000, read_only: true, hidden: true, no_copy: true}
   actions:
     - name: rotate_inbound_token
       label: New Inbound Webhook URL

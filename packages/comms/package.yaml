@@ -34,6 +34,8 @@ roles:
       - {entity: EmailTemplate, read: true}
       - {entity: CalendarEvent, read: true, write: true, create: true, delete: true, if_owner: true}
       - {entity: Calendar, read: true, write: true, create: true, delete: true, if_owner: true}
+      # Their own mailbox by sign-in (transport Connection): theirs alone.
+      - {entity: EmailAccount, read: true, write: true, create: true, delete: true, if_owner: true}
       - {entity: HolidayCalendar, read: true}
       # Their own to-dos: nobody else sees them.
       - {entity: CalendarTask, read: true, write: true, create: true, delete: true, if_owner: true}
