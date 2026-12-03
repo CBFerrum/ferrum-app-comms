@@ -151,7 +151,7 @@
   description: "A published holidays calendar the workspace offers its people in Calendar's Add holidays: a country or region and the address (.ics) it is published at."
   fields:
     - {name: region, type: data, required: true, unique: true, max_length: 120, in_list: true, description: "What people choose by, e.g. a country, or a country and region"}
-    - {name: address, type: url, required: true, max_length: 2000, description: "https:// or webcal:// address of the calendar (.ics); it must be public, with no secret in it"}
+    - {name: address, type: data, required: true, max_length: 2000, description: "https:// or webcal:// address of the calendar (.ics); it must be public, with no secret in it"}
     - {name: publisher, type: data, max_length: 200, in_list: true, description: "Who publishes it"}
     - {name: enabled, type: check, default: true, in_list: true}
   actions:
