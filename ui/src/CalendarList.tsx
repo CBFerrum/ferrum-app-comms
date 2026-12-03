@@ -3,13 +3,14 @@
 // "Other calendars" with their owner's name and what I may do. Colour is never alone: every
 // calendar has its name beside it, and events name their calendar.
 
+import { useNavigate } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { MoreHorizontal, Plus, X } from "lucide-react";
 import { useState } from "react";
 import { Button, Input, Label } from "@ferrum/kit/primitives";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@ferrum/kit/primitives";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@ferrum/kit/primitives";
-import { api, docPath, errorMessage, isolate, newKey, relativeTime, t } from "@ferrum/client";
+import { api, docPath, errorMessage, isolate, newKey, relativeTime, t, routeBase } from "@ferrum/client";
 import { useMe } from "@ferrum/records";
 import { announce, cn, toast } from "@ferrum/kit";
 import { CALENDAR, parseGuests, subscriptionState, TONES, toneVar, type Cal } from "./lib/calendar";
@@ -44,6 +45,7 @@ export function useCalendars() {
 export function CalendarList({ cals, hidden, sharedHidden, hideShared, failed }: { cals: Cal[]; hidden: Set<string>; sharedHidden: Set<string>; hideShared: (ids: Set<string>) => void; failed: boolean }) {
   const qc = useQueryClient();
   const [dialog, setDialog] = useState<{ kind: Kind; cal?: Cal } | null>(null);
+  const navigate = useNavigate();
   const [refreshing, setRefreshing] = useState<string | null>(null);
   const refreshNow = async (c: Cal) => {
     setRefreshing(c.id);
@@ -159,6 +161,7 @@ export function CalendarList({ cals, hidden, sharedHidden, hideShared, failed }:
               <DropdownMenuItem onSelect={() => setDialog({ kind: "new" })}>{t("New calendar")}</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => setDialog({ kind: "subscribe" })}>{t("Subscribe by address")}</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => setDialog({ kind: "holidays" })}>{t("Add holidays")}</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => navigate(`/${routeBase("calendar").replace(/^\/+|\/+$/g, "")}/settings/outside`)}>{t("Outside calendars")}</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>

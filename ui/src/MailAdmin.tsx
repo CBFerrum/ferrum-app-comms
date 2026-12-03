@@ -29,7 +29,7 @@ import {
   Textarea,
 } from "@ferrum/kit/primitives";
 import { confirmDialog, toast } from "@ferrum/kit";
-import { api, docPath, errorMessage, formatDateTime, isolate, t as tr, newKey } from "@ferrum/client";
+import { api, docPath, errorMessage, formatDateTime, isolate, t as tr, newKey, routeBase } from "@ferrum/client";
 import { Failure } from "./States";
 import { sizeLabel, useMailSession } from "./lib/mail";
 
@@ -173,6 +173,7 @@ function SharedMailboxes() {
     <section className="grid gap-2" aria-labelledby="admin-shared">
       <span className="flex items-center gap-2">
         <Heading id="admin-shared">{tr("Shared mailboxes")}</Heading>
+        <a href={`/${routeBase("mail").replace(/^\/+|\/+$/g, "")}/admin/routes`}>{tr("Inbound routes")}</a>
         <Button size="xs" variant="outline" className="ms-auto" onClick={() => setEditing("new")}>
           {tr("New shared mailbox")}
         </Button>

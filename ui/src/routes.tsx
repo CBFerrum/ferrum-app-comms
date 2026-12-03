@@ -48,6 +48,9 @@ const intents = () => import("./Intents");
 const domain = () => import("./MailDomain");
 const editor = () => import("./CalendarEditor");
 const rsvp = () => import("./CalendarRsvp");
+const calendarConnect = () => import("./CalendarConnect");
+const mailConnect = () => import("./MailConnect");
+const mailRoutes = () => import("./MailRoutes");
 
 export const routes: RouteObject[] = [
   {
@@ -60,6 +63,8 @@ export const routes: RouteObject[] = [
       { path: `${at("mail")}/_intent/compose`, lazy: page(intents, "ComposeIntentPage") },
       { path: `${at("mail")}/compose`, lazy: () => mail().then((m) => ({ Component: () => <m.MailPage compose /> })) },
       { path: `${at("mail")}/domain`, lazy: page(domain, "DomainPage") },
+      { path: `${at("mail")}/settings/connect`, lazy: page(mailConnect, "MailConnectPage") },
+      { path: `${at("mail")}/admin/routes`, lazy: page(mailRoutes, "MailRoutesPage") },
       { path: `${at("mail")}/n/:notice`, lazy: page(mail, "MailNoticePage") },
       { path: `${at("mail")}/:mailbox?/:email?`, lazy: page(mail, "MailPage") },
       { path: `${at("chat")}/_intent/share`, lazy: page(intents, "ShareIntentPage") },
@@ -67,6 +72,7 @@ export const routes: RouteObject[] = [
       { path: `${at("chat")}/m/:message`, lazy: page(chat, "ChatMessagePage") },
       { path: `${at("chat")}/:channel?`, lazy: page(chat, "ChatPage") },
       { path: `${at("calendar")}/_intent/schedule`, lazy: page(intents, "ScheduleIntentPage") },
+      { path: `${at("calendar")}/settings/outside`, lazy: page(calendarConnect, "CalendarConnectPage") },
       { path: `${at("calendar")}/e/:event`, lazy: page(editor, "EventPage") },
       { path: `${at("calendar")}/rsvp/:tenant/:link`, lazy: page(rsvp, "RsvpPage") },
       { path: `${at("calendar")}/t/:task`, lazy: page(calendar, "CalendarPage") },
