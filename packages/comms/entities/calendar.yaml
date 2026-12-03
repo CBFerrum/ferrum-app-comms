@@ -133,6 +133,7 @@
   label: Event
   label_plural: Events
   kind: master
+  agent: {money: false, decides: false, sends: false, external: [create, update, delete]}
   module: communication
   title_field: subject
   description: "Calendar event; times are stored in UTC and recurrences repeat at the same wall-clock time in the event's time zone. Attendees see the events they are invited to; only the organizer edits them."
@@ -257,6 +258,7 @@
 - name: CalendarFeed
   label: Calendar Feed
   kind: master
+  agent: {money: false, decides: false, sends: false}
   title_field: person
   description: "A person's secret calendar feed address, managed through /api/app/comms/calendar/feed."
   fields:
@@ -289,6 +291,7 @@
   label: Task
   label_plural: Tasks
   kind: master
+  agent: {money: false, decides: false, sends: false}
   module: communication
   title_field: subject
   owner_fields: [owner]
@@ -314,6 +317,7 @@
 - name: HolidayCalendar
   label: Holiday Calendar
   kind: master
+  agent: {money: false, decides: false, sends: false}
   module: communication
   title_field: region
   search_fields: [region]
@@ -329,6 +333,7 @@
       permission: read
       condition: "doc.enabled"
       contract:
+        agent: {money: false, destructive: false, decides: false}
         effect: transactional_action
         completion: The caller has a read-only calendar subscribed to this address; its events appear after the next fetch, within about a minute
         returns: {type: object, properties: {entity: {type: string}, id: {type: string, format: uuid, x-ferrum-link: Calendar}, name: {type: string}}}

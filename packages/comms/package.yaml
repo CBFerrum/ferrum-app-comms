@@ -11,7 +11,7 @@ modules:
     label: Communication
     icon: mail
     order: 40
-    items: [Communication, CalendarEvent, EmailTemplate, EmailAccount, EmailGroup, EmailGroupMember, ChatChannel, ChatMessage, ChatStatus, ChatWebhook, Meeting, CalendarTask, HolidayCalendar,
+    items: [Communication, CalendarEvent, EmailTemplate, EmailAccount, EmailGroup, EmailGroupMember, ChatChannel, ChatMessage, ChatStatus, ChatWebhook, Meeting, CalendarTask, HolidayCalendar, RecordMeeting, InboundRoute,
             CommsSettings, HostedMailbox, SharedMailbox, report:email_activity, report:chat_activity]
 
 # What a personal-data request exports and erases for a person (their email): the messages they
@@ -53,6 +53,7 @@ roles:
       - {entity: ChatWebhook, read: true, write: true, create: true, delete: true, via: channel.members.member}
       # A call's settings (no title, no people); its controls check that the caller is a host. A room is started by anyone.
       - {entity: Meeting, read: true, create: true}
+      - {entity: RecordMeeting, read: true}
       # Their own choices about their mail (comms.comms_settings.set_filing): the settings themselves hold no secret they see.
       - {entity: CommsSettings, read: true}
       # The shared address book, for mail and contacts apps (CRM's roles edit it).
@@ -62,6 +63,8 @@ roles:
     description: Email accounts and their credentials, templates, mailing lists and every communication.
     permissions:
       - {entity: Meeting, read: true}
+      - {entity: RecordMeeting, read: true, write: true, create: true}
+      - {entity: InboundRoute, read: true, write: true, create: true, delete: true}
       - {entity: HolidayCalendar, read: true, write: true, create: true, delete: true, export: true, import: true}
       - {entity: Communication, read: true, write: true, create: true, delete: true, export: true}
       - {entity: EmailAccount, read: true, write: true, create: true, delete: true}
@@ -79,7 +82,11 @@ roles:
       - {entity: ChatMessage, read: true, write: true, create: true, delete: true, export: true}
       - {entity: ChatStatus, read: true, write: true, delete: true}
       - {entity: ChatWebhook, read: true, write: true, create: true, delete: true}
-export_tables: [comms_reminder_log, comms_meeting, comms_mail_route, comms_mail_filing, comms_meeting_denied, comms_meeting_knock]
+export_tables: [comms_reminder_log, comms_meeting, comms_mail_filing, comms_meeting_denied, comms_meeting_knock]
+# Every table the package's SQL creates, for what an agent's call of an operation is (AG-4): none holds money.
+plain_tables: [comms_reminder_log, comms_meeting, comms_attendance, comms_transcript, comms_recording, comms_dav_name, comms_calendar_hours,
+               comms_event_proposal, comms_mail_cursor, comms_mail_notice, comms_mail_sync, comms_mail_sender, comms_mail_filing,
+               comms_meeting_denied, comms_meeting_knock, comms_mail_settled, comms_calendar_link, comms_calendar_cursor]
 # Outside calendars and mailboxes read through each person's own sign-in (src/sync.rs), offered switched off; the
 # descriptions are docs/connectors/google.json and microsoft.json, word for word (tests/connectors_it.rs). An administrator
 # gives the OAuth client's id in the description and its secret as the connection's secret client_secret.
@@ -139,10 +146,17 @@ connections:
           query: {api-version: "2016-06-01", sp: "/triggers/manual/run", sv: "1.0", sig: "{{ secret.sig }}"}
           inputs: [text, open_url, open_label]
           body: '{"type": "message", "attachments": [{"contentType": "application/vnd.microsoft.card.adaptive", "content": {"type": "AdaptiveCard", "version": "1.4", "body": [{"type": "TextBlock", "wrap": true, "text": {{ inputs.text | json }}}], "actions": [{"type": "Action.OpenUrl", "title": {{ inputs.open_label | json }}, "url": {{ inputs.open_url | json }}}]}}]}'
+# What another app may wait for: an outgoing mail reached its end (no address, no subject in it).
 events:
+  - {name: mail_settled, label: An outgoing mail was sent, failed or was withheld, entity: Communication,
+     payload: {type: object, required: [communication, status],
+               properties: {communication: {type: string, format: uuid}, status: {type: string, enum: [Sent, Failed, Withheld]},
+                            message_id: {type: [string, "null"]}, error: {type: [string, "null"]},
+                            reference_entity: {type: [string, "null"]}, reference_id: {type: [string, "null"]}}}}
+  - {name: message_routed, label: A message became a record through an inbound route, entity: InboundRoute,
+     payload: {type: object, properties: {route: {type: string}, entity: {type: string}, record: {type: string}, channel: {type: string}}}}
   - {name: calendar_busy_changed, label: A person's busy times changed from outside, entity: Calendar,
      payload: {type: object, required: [owner, from, to], properties: {owner: {type: string}, from: {type: string}, to: {type: string}}}}
-plain_tables: [comms_calendar_link, comms_calendar_cursor]
 # The note a received message carries for an attachment the malware scan refused (src/inbound.rs, S7-X3).
 messages:
   - key: comms.attachment_refused

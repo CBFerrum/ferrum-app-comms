@@ -1,6 +1,7 @@
 - name: Meeting
   label: Meeting
   kind: master
+  agent: {money: false, decides: [recording_by, lobby], sends: false}
   module: communication
   title_field: room
   description: "A video meeting's own settings: one per call of a channel, an event or a room, made when a member first joins. Who is host is worked out from the channel, the event or the room, never kept here."
@@ -22,6 +23,7 @@
       params:
         - {name: identity, label: Participant, type: data, required: true, description: "The participant's identity in the call"}
       contract:
+        agent: {money: false, destructive: false, decides: false}
         effect: external_effect
         unknown_outcome: reconcile
         completion: Queued with this receipt; the meeting server mutes that person's microphone within seconds, tried again if it cannot be reached
@@ -33,6 +35,7 @@
       params:
         - {name: identity, label: Participant, type: data, required: true, description: "The participant's identity in the call"}
       contract:
+        agent: {money: false, destructive: true, decides: false}
         effect: external_effect
         unknown_outcome: reconcile
         completion: Queued with this receipt; the meeting server sends that person out of the call within seconds, tried again if it cannot be reached, and they get no new pass for six hours
@@ -42,6 +45,7 @@
       permission: read
       hidden: true
       contract:
+        agent: {money: false, destructive: true, decides: false}
         effect: external_effect
         unknown_outcome: reconcile
         completion: Queued with this receipt; the meeting server sends everyone out of the call within seconds, tried again if it cannot be reached
@@ -53,6 +57,7 @@
       params:
         - {name: by, label: Who, type: select, options: [Everyone, Hosts], required: true}
       contract:
+        agent: {money: false, destructive: false, decides: true}
         effect: transactional_action
         completion: Who may record is changed
         returns: {type: object, properties: {recording_by: {type: string}}}
@@ -64,6 +69,7 @@
       params:
         - {name: mode, label: Waiting room, type: select, options: [Off, Guests], required: true}
       contract:
+        agent: {money: false, destructive: false, decides: true}
         effect: transactional_action
         completion: The waiting room is on or off for this meeting
         returns: {type: object, properties: {lobby: {type: string}}}
@@ -74,6 +80,7 @@
       params:
         - {name: knock, label: Person waiting, type: data, required: true, description: "The id of the person waiting, as the list of people waiting gives it"}
       contract:
+        agent: {money: false, destructive: false, decides: true}
         effect: transactional_action
         completion: That person may collect one pass
         compensate_with: refuse
@@ -85,6 +92,7 @@
       params:
         - {name: knock, label: Person waiting, type: data, required: true, description: "The id of the person waiting, as the list of people waiting gives it"}
       contract:
+        agent: {money: false, destructive: false, decides: true}
         effect: transactional_action
         completion: That person is told they were not let in
         compensate_with: admit
@@ -99,6 +107,7 @@
         - {name: seats, label: Seats, type: text, description: "A JSON object: who (a user id, or a guest's identity without its last part) to a room number"}
         - {name: self_select, label: Let people choose, type: check}
       contract:
+        agent: {money: false, destructive: false, decides: false}
         effect: external_effect
         unknown_outcome: reconcile
         completion: The rooms are open with this receipt; people in the call are told within seconds
@@ -109,6 +118,7 @@
       permission: read
       hidden: true
       contract:
+        agent: {money: false, destructive: true, decides: false}
         effect: external_effect
         unknown_outcome: reconcile
         completion: The rooms are closing; everyone is told at once and the rooms are shut 30 seconds later
@@ -120,6 +130,7 @@
       params:
         - {name: text, label: Message, type: text, required: true, description: "Up to 500 characters, plain text"}
       contract:
+        agent: {money: false, destructive: false, decides: false}
         effect: external_effect
         unknown_outcome: reconcile
         completion: The message is kept with the meeting and every room is told to show it
@@ -165,3 +176,80 @@
         completion: What the caller said is in the meeting's transcript; a segment said again replaces its words, and only its speaker's
         returns: {type: object, properties: {saved: {type: boolean}}}
         agent: {money: false, destructive: false, decides: false}
+
+
+- name: RecordMeeting
+  label: Meeting of a Record
+  label_plural: Meetings of Records
+  kind: master
+  agent: {money: false, decides: false, sends: false}
+  module: communication
+  title_field: title
+  description: "A video meeting made for another app's record (a booking, a class). Its id is the room's. Made, moved and ended by that app through these operations."
+  fields:
+    - {name: reference_entity, type: data, required: true, read_only: true, max_length: 140, in_list: true, in_filter: true}
+    - {name: reference_id, type: data, required: true, read_only: true, max_length: 36, in_filter: true}
+    - {name: title, type: data, required: true, read_only: true, max_length: 140, in_list: true}
+    - {name: starts_at, type: datetime, required: true, read_only: true, in_list: true}
+    - {name: ends_at, type: datetime, required: true, read_only: true, in_list: true}
+    - {name: host, type: data, required: true, read_only: true, max_length: 36, description: "The user who hosts it"}
+    - {name: ended_at, type: datetime, read_only: true, no_copy: true, in_list: true}
+  list: {columns: [title, reference_entity, starts_at, ends_at, ended_at], sort: starts_at desc}
+  actions:
+    - name: open
+      label: Open a Meeting for a Record
+      permission: create
+      collection: true
+      hidden: true
+      params:
+        - {name: reference_entity, type: data, label: Entity, required: true}
+        - {name: reference_id, type: data, label: Record, required: true}
+        - {name: title, type: data, label: Title}
+        - {name: starts_at, type: data, label: Starts, required: true, description: "RFC 3339"}
+        - {name: ends_at, type: data, label: Ends, required: true, description: "RFC 3339"}
+        - {name: host, type: data, label: Host, required: true, description: "A user's id"}
+      contract:
+        agent: {money: false, destructive: false, decides: false}
+        effect: transactional_action
+        returns: {type: object, properties: {id: {type: string, format: uuid, x-ferrum-link: RecordMeeting}, made: {type: boolean}, starts_at: {type: string}, ends_at: {type: string}}}
+        completion: "The record has an open meeting: the one it had, or a new one, written with the caller's own change"
+    - name: reschedule
+      label: Move
+      permission: write
+      hidden: true
+      params: [{name: starts_at, type: data, label: Starts, required: true}, {name: ends_at, type: data, label: Ends, required: true}]
+      contract:
+        agent: {money: false, destructive: false, decides: false}
+        effect: transactional_action
+        returns: {type: object, properties: {id: {type: string}, starts_at: {type: string}, ends_at: {type: string}}}
+        completion: "The meeting has its new time; links already given keep working at it"
+    - name: guest_link
+      label: Guest Link
+      permission: read
+      read_only: true
+      hidden: true
+      params: [{name: name, type: data, label: Name}, {name: email, type: data, label: Email, required: true}]
+      contract: {effect: query, returns: {type: object, properties: {url: {type: string}, expires_at: {type: string}}},
+                 completion: "Nothing changes; the same name and address give the same link"}
+    - name: member_link
+      label: Member Link
+      permission: read
+      read_only: true
+      hidden: true
+      contract: {effect: query, returns: {type: object, properties: {url: {type: string}}}, completion: "Nothing changes"}
+    - name: end
+      label: End
+      permission: write
+      hidden: true
+      contract:
+        agent: {money: false, destructive: true, decides: false}
+        effect: external_effect
+        unknown_outcome: reconcile
+        returns: {type: object, properties: {id: {type: string}, ended_at: {type: string}}}
+        completion: "The meeting is ended with the caller's own change; the meeting server closes the room within seconds, tried again when it cannot be reached"
+    - name: attendance
+      label: Attendance
+      permission: read
+      read_only: true
+      hidden: true
+      contract: {effect: query, returns: {type: object, properties: {attendees: {type: array}}}, completion: "Nothing changes"}

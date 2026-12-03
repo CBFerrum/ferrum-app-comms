@@ -10,6 +10,7 @@
 - name: ChatChannel
   label: Chat Channel
   kind: master
+  agent: {money: false, decides: false, sends: false}
   module: communication
   title_field: channel_name
   description: "Team chat channel. People use chat through /api/app/comms/chat, which enforces membership; this generic view is for chat administrators."
@@ -36,6 +37,7 @@
         - {name: mentions, label: Mentioned, type: list, of: data, max_items: 50, description: "Addresses of members to tell besides those the text names with <@address>"}
         - {name: attachments, label: Files, type: list, max_items: 20, fields: [{name: id, label: File, type: data, required: true, description: "A file stored with /api/files that the caller may read"}]}
       contract:
+        agent: {money: false, destructive: false, decides: false}
         effect: transactional_action
         completion: The message is in the channel; its members' open pages and notifications were told
         returns: {type: object, properties: {id: {type: string, format: uuid, x-ferrum-link: ChatMessage}, channel: {type: string, format: uuid, x-ferrum-link: ChatChannel}, posted_at: {type: string}}}
@@ -51,6 +53,7 @@
         - {name: type, label: Kind, type: select, options: [Public, Private]}
         - {name: post_policy, label: Who starts posts, type: select, options: [Members, Owners]}
       contract:
+        agent: {money: false, destructive: false, decides: false}
         effect: transactional_action
         completion: The channel has the settings given (what was not given is as it was) and its members' open pages were told; only an owner or a chat administrator may
         returns: {type: object, properties: {id: {type: string, format: uuid, x-ferrum-link: ChatChannel}}}
@@ -64,6 +67,7 @@
         - {name: promote, label: Make owners, type: list, of: data, max_items: 200}
         - {name: demote, label: Make members, type: list, of: data, max_items: 200}
       contract:
+        agent: {money: false, destructive: false, decides: true}
         effect: transactional_action
         completion: The people named are added, removed, promoted or demoted, those added and removed were told, and the channel still has an owner; only an owner or a chat administrator may
         returns: {type: object, properties: {id: {type: string, format: uuid, x-ferrum-link: ChatChannel}}}
@@ -72,6 +76,7 @@
       permission: read
       hidden: true
       contract:
+        agent: {money: false, destructive: false, decides: false}
         effect: transactional_action
         completion: The caller is a member of the public channel, with nothing unread from before
         compensate_with: leave
@@ -81,6 +86,7 @@
       permission: read
       hidden: true
       contract:
+        agent: {money: false, destructive: false, decides: false}
         effect: transactional_action
         completion: The caller is no longer a member (the last owner hands ownership to the next member) and the others were told
         compensate_with: join
@@ -93,6 +99,7 @@
         - {name: at, label: Read up to, type: data, description: "An RFC 3339 time; the marker only moves forward. Empty: now"}
         - {name: unread_from, label: Unread from, type: link, to: ChatMessage, description: "A message of this channel: the marker moves back to just before it"}
       contract:
+        agent: {money: false, destructive: false, decides: false}
         effect: transactional_action
         completion: The caller's read marker in the channel is moved
         returns: {type: object, properties: {channel: {type: string, format: uuid, x-ferrum-link: ChatChannel}, last_read_at: {type: string}}}
@@ -103,6 +110,7 @@
       params:
         - {name: level, label: Level, type: select, options: [All, Mentions, Nothing], description: "Empty: what the channel's kind suggests"}
       contract:
+        agent: {money: false, destructive: false, decides: false}
         effect: transactional_action
         completion: How loud the channel is for the caller is changed
         returns: {type: object, properties: {channel: {type: string, format: uuid, x-ferrum-link: ChatChannel}, notify_level: {type: [string, "null"]}}}
@@ -110,6 +118,7 @@
 - name: ChatMessage
   label: Chat Message
   kind: master
+  agent: {money: false, decides: false, sends: false}
   module: communication
   description: "Markdown message (at most 4 KB) in a channel; replies point at their thread's first message."
   search_fields: [body]
@@ -140,6 +149,7 @@
       params:
         - {name: emoji, label: Emoji, type: data, required: true, description: "One emoji, at most 32 bytes"}
       contract:
+        agent: {money: false, destructive: false, decides: false}
         effect: transactional_action
         completion: The caller's reaction is on the message and the channel's members were told
         compensate_with: unreact
@@ -151,6 +161,7 @@
       params:
         - {name: emoji, label: Emoji, type: data, required: true, description: "The emoji to take back"}
       contract:
+        agent: {money: false, destructive: false, decides: false}
         effect: transactional_action
         completion: The caller's reaction with that emoji is gone and the channel's members were told
         compensate_with: react
@@ -160,6 +171,7 @@
       permission: read
       hidden: true
       contract:
+        agent: {money: false, destructive: false, decides: false}
         effect: transactional_action
         completion: The message is pinned in its channel and the channel's members were told
         compensate_with: unpin
@@ -169,6 +181,7 @@
       permission: read
       hidden: true
       contract:
+        agent: {money: false, destructive: false, decides: false}
         effect: transactional_action
         completion: The message is no longer pinned and the channel's members were told
         compensate_with: pin
@@ -180,6 +193,7 @@
       params:
         - {name: body, label: Message, type: text, required: true, description: "Markdown, at most 4096 bytes"}
       contract:
+        agent: {money: false, destructive: false, decides: false}
         effect: transactional_action
         completion: The message has the new text, is marked edited, and the channel's members were told; only its sender may
         returns: {type: object, properties: {id: {type: string, format: uuid, x-ferrum-link: ChatMessage}}}
@@ -189,6 +203,7 @@
       hidden: true
       confirm: "The text and files of the message are erased. Continue?"
       contract:
+        agent: {money: false, destructive: true, decides: false}
         effect: transactional_action
         completion: The text and files are erased and the message stays as deleted so its thread keeps its shape; the channel's members were told; its sender, a channel owner or a chat administrator may
         returns: {type: object, properties: {id: {type: string, format: uuid, x-ferrum-link: ChatMessage}, deleted: {type: boolean}}}
@@ -197,6 +212,7 @@
   label: Chat Status
   label_plural: Chat Statuses
   kind: master
+  agent: {money: false, decides: false, sends: false}
   module: communication
   title_field: person
   description: "What a person says of themselves in Chat: an emoji, a short text and until when. One per person; it is shown to everyone who chats with them."
@@ -210,6 +226,7 @@
 - name: ChatWebhook
   label: Incoming Webhook
   kind: master
+  agent: {money: false, decides: true, sends: false}
   module: communication
   title_field: webhook_name
   description: "A secret address an outside program posts messages to. It belongs to one channel and posts under its own name."
@@ -227,6 +244,7 @@
       permission: write
       confirm: "A new secret address is made and the previous one stops working. Continue?"
       contract:
+        agent: {money: false, destructive: false, decides: true}
         effect: transactional_action
         completion: The webhook has a new secret address and the one before no longer posts
         answer_once: {fields: [token, path, url], then: "Make a new address with New Address"}

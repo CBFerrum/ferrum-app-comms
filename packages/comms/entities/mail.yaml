@@ -1,6 +1,7 @@
 - name: CommsSettings
   label: Communication Settings
   kind: settings
+  agent: {money: false, decides: true, sends: false}
   module: communication
   fields:
     - {name: public_url, type: url, label: Public URL, description: "Address this server is reached at from the internet (e.g. https://erp.example.com); used in unsubscribe links, inbound webhook and calendar feed URLs"}
@@ -13,6 +14,7 @@
       label: Sync Mailboxes
       permission: write
       contract:
+        agent: {money: false, destructive: false, decides: false}
         effect: external_effect
         unknown_outcome: reconcile
         completion: The hosted mailboxes follow the people and the Mail Domain as of now; the answer counts what each step did and lists what failed, with its reason
@@ -72,6 +74,7 @@
   label: Hosted Mailbox
   label_plural: Hosted Mailboxes
   kind: master
+  agent: {money: false, decides: true, sends: false}
   module: communication
   title_field: email
   description: "A person's mailbox on the hosted mail server, kept in step with their account (Communication Settings: Mail Domain). Read-only: Ferrum maintains it."
@@ -88,6 +91,7 @@
   label: Shared Mailbox
   label_plural: Shared Mailboxes
   kind: master
+  agent: {money: false, decides: true, sends: false}
   module: communication
   title_field: address
   search_fields: [display_name]
@@ -109,6 +113,7 @@
 - name: EmailAccount
   label: Email Account
   kind: master
+  agent: {money: false, decides: [enable_outgoing, default_outgoing, known_only, transport], sends: false}
   module: communication
   title_field: account_name
   search_fields: [email_address]
@@ -136,8 +141,8 @@
     - {name: poll_interval_minutes, type: int, default: 5, min: 1, max: 1440}
     - {name: signature, type: text, description: HTML appended to mail sent from this account}
     - {name: trust_spam_mark, type: check, label: Trust the Provider's Spam Mark, description: "Mail the provider marked as spam (X-Spam-Flag: YES, or X-Spam-Status starting with Yes) is kept as spam here"}
-    - {name: append_to, type: data, label: Create Records Of, description: "Entity a new inbound thread creates, e.g. Lead or Ticket (replies attach to the original record)"}
-    - {name: append_to_mapping, type: json, label: Field Mapping, description: "Target field → source (subject, sender, sender_name, content, text_content, received_at, account); empty = guess from field names"}
+    - {name: append_to, type: data, label: Create Records Of, hidden: true, description: "Moved to Inbound Routes: what is set here becomes an Inbound Route of this address at the next upkeep"}
+    - {name: append_to_mapping, type: json, label: Field Mapping, hidden: true, description: "Moved to Inbound Routes"}
     - {name: inbound_token, type: secret, label: Inbound Webhook, read_only: true, description: "Set by the New Inbound Webhook URL action"}
     - {name: last_uid, type: int, label: Last UID, read_only: true, no_copy: true}
     - {name: uid_validity, type: int, label: UID Validity, read_only: true, no_copy: true}
@@ -154,10 +159,20 @@
       permission: write
       confirm: "A new secret URL is created and the previous one stops working. Continue?"
       contract:
+        agent: {money: false, destructive: false, decides: true}
         effect: transactional_action
         completion: The account has a new secret inbound address and the one before no longer takes mail
         answer_once: {fields: [token, path, url], then: "Make a new address with New Inbound Webhook URL"}
         returns: {type: object, properties: {token: {type: string}, path: {type: string}, url: {type: [string, "null"]}, note: {type: string}}}
+    - name: sender
+      label: Can It Send
+      permission: read
+      read_only: true
+      hidden: true
+      contract:
+        effect: query
+        returns: {type: object, properties: {can_send: {type: boolean}, address: {type: string}, domain_verified: {type: boolean}, why_not: {type: [string, "null"]}}}
+        completion: "Nothing changes; says whether this account can send now and from which address"
   form:
     - {label: Account, fields: [account_name, email_address, display_name, company]}
     - {label: Sending (SMTP), fields: [enable_outgoing, default_outgoing, smtp_host, smtp_port, smtp_security, smtp_username, smtp_password, signature]}
@@ -169,6 +184,7 @@
 - name: Communication
   label: Communication
   kind: master
+  agent: {money: false, decides: false, sends: {field: status, waiting: [Queued], sending: [Sending], done: [Sent, Received], ended: [Withheld, Failed]}, external: [create]}
   module: communication
   title_field: subject
   search_fields: [sender, recipients]
@@ -223,6 +239,7 @@
       permission: write
       condition: "doc.status == 'Failed' || doc.status == 'Withheld'"
       contract:
+        agent: {money: false, destructive: false, decides: false}
         effect: transactional_action
         completion: The email is queued again with its attempts counted from none; it leaves after the commit, as any queued mail does
         returns: {type: object, properties: {status: {type: string}}}
@@ -231,6 +248,7 @@
       permission: write
       condition: "doc.direction == 'Received' && !doc.spam"
       contract:
+        agent: {money: false, destructive: false, decides: false}
         effect: transactional_action
         completion: The message is marked as spam and left out of lists
         compensate_with: not_spam
@@ -240,6 +258,7 @@
       permission: write
       condition: "doc.direction == 'Received' && doc.spam"
       contract:
+        agent: {money: false, destructive: false, decides: false}
         effect: transactional_action
         completion: The message is no longer marked as spam; apps that would have taken it were not given it
         compensate_with: report_spam
@@ -266,6 +285,7 @@
 - name: EmailTemplate
   label: Email Template
   kind: master
+  agent: {money: false, decides: false, sends: false}
   module: communication
   title_field: template_name
   description: "Subject and HTML body with {{ doc.field }} placeholders filled from the record a mail is sent from; values are HTML-escaped and missing fields render empty."
@@ -280,6 +300,7 @@
 - name: EmailGroup
   label: Email Group
   kind: master
+  agent: {money: false, decides: false, sends: false}
   module: communication
   title_field: group_name
   fields:
@@ -291,6 +312,7 @@
 - name: EmailGroupMember
   label: Email Group Member
   kind: master
+  agent: {money: false, decides: false, sends: false}
   module: communication
   title_field: email
   search_fields: [email, member_name]
@@ -301,3 +323,27 @@
     - {name: unsubscribed, type: check, in_list: true, in_filter: true}
   unique: [[email_group, email]]
   list: {columns: [email, member_name, email_group, unsubscribed], sort: email asc}
+
+- name: InboundRoute
+  label: Inbound Route
+  label_plural: Inbound Routes
+  kind: master
+  agent: {money: false, decides: true, sends: false}
+  module: communication
+  title_field: address
+  search_fields: [target_entity]
+  description: "Turns a message into a record through the operation of the app that owns that record: an email sent to an address on the workspace's mail domains, or a text or chat message that answers nothing the workspace sent. Made by administrators and Comms Managers (it runs with their rights as they are when a message arrives), or by an app for an address of its own (it runs as the system)."
+  fields:
+    - {name: channel, type: select, options: [Email, Text, Chat], default: Email, required: true, in_list: true, in_filter: true}
+    - {name: address, type: data, max_length: 320, unique: true, in_list: true, description: "Email: local@domain on one of the workspace's mail domains, at most one * (support@acme.com also takes support+anything@acme.com). Text and Chat: empty"}
+    - {name: target_entity, type: data, required: true, max_length: 80, in_list: true, in_filter: true, label: Makes, description: "Ticket, Incident, Task"}
+    - {name: operation, type: data, required: true, default: create, max_length: 80, description: "create, or an action of that entity that takes a message (its parameters named from and text, below)"}
+    - {name: record, type: data, max_length: 36, in_filter: true, description: "For an action: the id of the record it runs on (a support address)"}
+    - {name: mapping, type: json, description: "For create: field → source (subject, sender, sender_name, content, text_content, received_at, recipient, token, account, channel) or =a fixed value; empty: the usual field names"}
+    - {name: verified_only, type: check, description: "Email: only mail whose sender Mail could verify (DMARC or DKIM for its domain) makes a record"}
+    - {name: keep_in_mailbox, type: check, default: true, description: "Email: the message also stays in the mailbox it was sent to"}
+    - {name: enabled, type: check, default: true, in_list: true}
+    - {name: run_as, type: data, max_length: 36, read_only: true, label: Runs As}
+    - {name: managed, type: check, read_only: true, in_filter: true, description: "An app's, for an address of its own: changed by that app"}
+    - {name: last_error, type: text, read_only: true, no_copy: true}
+  list: {columns: [channel, address, target_entity, enabled], sort: address asc}
