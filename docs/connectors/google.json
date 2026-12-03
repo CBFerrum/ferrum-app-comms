@@ -1,0 +1,198 @@
+{
+  "base": "https://www.googleapis.com",
+  "auth": {
+    "type": "oauth",
+    "owner": "person",
+    "provider": {
+      "authorize_url": "https://accounts.google.com/o/oauth2/v2/auth",
+      "token_url": "https://oauth2.googleapis.com/token",
+      "revoke_url": "https://oauth2.googleapis.com/revoke",
+      "client_id": "set-your-google-oauth-client-id",
+      "client_secret": "client_secret",
+      "params": {
+        "access_type": "offline",
+        "prompt": "consent"
+      },
+      "scopes": [
+        "openid",
+        "email",
+        "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+        "https://www.googleapis.com/auth/calendar.events",
+        "https://www.googleapis.com/auth/gmail.readonly",
+        "https://www.googleapis.com/auth/gmail.send"
+      ],
+      "account_at": "/id_token/email"
+    }
+  },
+  "roles": [
+    "Comms User",
+    "Comms Manager"
+  ],
+  "apps": [
+    "comms"
+  ],
+  "limit": {
+    "per": 10,
+    "every": 1,
+    "concurrent": 4
+  },
+  "operations": {
+    "calendars": {
+      "label": "The person's calendars",
+      "path": "/calendar/v3/users/me/calendarList"
+    },
+    "events_changes": {
+      "label": "Events changed since the cursor, or in the window",
+      "inputs": [
+        "calendar",
+        "cursor",
+        "page",
+        "from",
+        "to"
+      ],
+      "success": [
+        410
+      ],
+      "url": "https://www.googleapis.com/calendar/v3/calendars/{{ inputs.calendar | urlencode }}/events?singleEvents=true&showDeleted=true&maxResults=250{% if inputs.page %}&pageToken={{ inputs.page | urlencode }}{% endif %}{% if inputs.cursor %}&syncToken={{ inputs.cursor | urlencode }}{% else %}&timeMin={{ inputs.from | urlencode }}&timeMax={{ inputs.to | urlencode }}{% endif %}"
+    },
+    "event_create": {
+      "label": "Write an event (the same key twice is one event)",
+      "method": "POST",
+      "inputs": [
+        "calendar",
+        "key",
+        "event"
+      ],
+      "path": "/calendar/v3/calendars/{{ inputs.calendar }}/events/import",
+      "body": "{\"iCalUID\": {{ (inputs.key ~ \"@ferrum\") | json }}, \"summary\": {{ inputs.event.subject | json }}, \"description\": {{ inputs.event.description | json }}, \"location\": {{ inputs.event.location | json }}, \"transparency\": {% if inputs.event.free %}\"transparent\"{% else %}\"opaque\"{% endif %}, \"start\": {% if inputs.event.all_day %}{\"date\": {{ inputs.event.start_date | json }}}{% else %}{\"dateTime\": {{ inputs.event.start | json }}, \"timeZone\": \"UTC\"}{% endif %}, \"end\": {% if inputs.event.all_day %}{\"date\": {{ inputs.event.end_date | json }}}{% else %}{\"dateTime\": {{ inputs.event.end | json }}, \"timeZone\": \"UTC\"}{% endif %}}"
+    },
+    "event_update": {
+      "label": "Change an event",
+      "method": "PATCH",
+      "inputs": [
+        "calendar",
+        "id",
+        "event"
+      ],
+      "path": "/calendar/v3/calendars/{{ inputs.calendar }}/events/{{ inputs.id }}",
+      "body": "{\"summary\": {{ inputs.event.subject | json }}, \"description\": {{ inputs.event.description | json }}, \"location\": {{ inputs.event.location | json }}, \"transparency\": {% if inputs.event.free %}\"transparent\"{% else %}\"opaque\"{% endif %}, \"start\": {% if inputs.event.all_day %}{\"date\": {{ inputs.event.start_date | json }}}{% else %}{\"dateTime\": {{ inputs.event.start | json }}, \"timeZone\": \"UTC\"}{% endif %}, \"end\": {% if inputs.event.all_day %}{\"date\": {{ inputs.event.end_date | json }}}{% else %}{\"dateTime\": {{ inputs.event.end | json }}, \"timeZone\": \"UTC\"}{% endif %}}"
+    },
+    "event_delete": {
+      "label": "Remove an event",
+      "method": "DELETE",
+      "inputs": [
+        "calendar",
+        "id"
+      ],
+      "success": [
+        404,
+        410
+      ],
+      "path": "/calendar/v3/calendars/{{ inputs.calendar }}/events/{{ inputs.id }}"
+    },
+    "mail_profile": {
+      "label": "Where the mailbox's history is now",
+      "path": "/gmail/v1/users/me/profile"
+    },
+    "mail_changes": {
+      "label": "Mail that arrived since the cursor",
+      "inputs": [
+        "cursor",
+        "page"
+      ],
+      "success": [
+        404
+      ],
+      "url": "{% if inputs.cursor %}https://www.googleapis.com/gmail/v1/users/me/history?historyTypes=messageAdded&startHistoryId={{ inputs.cursor | urlencode }}{% else %}https://www.googleapis.com/gmail/v1/users/me/messages?maxResults=50&labelIds=INBOX{% endif %}{% if inputs.page %}&pageToken={{ inputs.page | urlencode }}{% endif %}"
+    },
+    "mail_raw": {
+      "label": "One message as it was sent",
+      "inputs": [
+        "id"
+      ],
+      "path": "/gmail/v1/users/me/messages/{{ inputs.id }}",
+      "query": {
+        "format": "raw"
+      }
+    },
+    "mail_send": {
+      "label": "Send a message",
+      "method": "POST",
+      "inputs": [
+        "raw",
+        "key"
+      ],
+      "path": "/gmail/v1/users/me/messages/send",
+      "body": "{\"raw\": {{ inputs.raw | json }}}"
+    }
+  },
+  "meta": {
+    "comms": {
+      "calendars": {
+        "items_at": "/items",
+        "id": "/id",
+        "name": "/summary",
+        "primary": "/primary"
+      },
+      "changes": {
+        "items_at": "/items",
+        "next_at": "/nextPageToken",
+        "cursor_at": "/nextSyncToken",
+        "reset": {
+          "at": "/error/code",
+          "equals": 410
+        }
+      },
+      "event": {
+        "id": "/id",
+        "ours": "/iCalUID",
+        "removed": {
+          "at": "/status",
+          "equals": "cancelled"
+        },
+        "subject": "/summary",
+        "start": "/start/dateTime",
+        "start_date": "/start/date",
+        "end": "/end/dateTime",
+        "end_date": "/end/date",
+        "all_day": null,
+        "location": "/location",
+        "description": "/description",
+        "free": {
+          "at": "/transparency",
+          "equals": "transparent"
+        },
+        "mine": "/organizer/self",
+        "updated": "/updated",
+        "etag": "/etag",
+        "ical_uid": "/iCalUID"
+      },
+      "mail": {
+        "first": {
+          "operation": "mail_profile",
+          "cursor_at": "/historyId",
+          "items_at": "/messages",
+          "id": "/id"
+        },
+        "changes": {
+          "items_at": "/history",
+          "each_at": "/messagesAdded",
+          "id": "/message/id",
+          "next_at": "/nextPageToken",
+          "cursor_at": "/historyId",
+          "reset": {
+            "at": "/error/code",
+            "equals": 404
+          }
+        },
+        "raw": {
+          "at": "/raw",
+          "encoding": "base64url"
+        },
+        "send": {
+          "encoding": "base64url"
+        }
+      }
+    }
+  }
+}

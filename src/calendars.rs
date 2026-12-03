@@ -18,8 +18,9 @@
 //! with roles. A group's members are read when access is checked (`user_role`, unexpired), so
 //! someone taken out of the role loses the calendar on their next request.
 
-use crate::util::{self, s};
-use ferrum_kernel::{Ctx, Doc, Error, Kernel, Result, Tx};
+use crate::util::{self, b, s};
+use async_trait::async_trait;
+use ferrum_kernel::{Ctx, Doc, DocHook, Error, HookCtx, Kernel, Result, Tx};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -416,6 +417,136 @@ pub async fn refresh(k: &Kernel, ctx: &Ctx, id: Uuid) -> Result<Value> {
         Ok(said) => json!({"ok": true, "result": said}),
         Err(e) => json!({"ok": false, "result": e}),
     })
+}
+
+/// A calendar made, changed or acted on through the gate (`comms.calendar.*`): a person's own calendars, and those kept in
+/// step with an outside calendar (src/sync.rs).
+pub struct CalendarHook;
+
+#[async_trait]
+impl DocHook for CalendarHook {
+    async fn before_validate(&self, hc: &mut HookCtx<'_>, doc: &mut Doc) -> Result<()> {
+        // A person's new calendar is their own.
+        if !doc.contains_key("created_at") && !hc.ctx.is_system {
+            doc.insert("owner".into(), json!(hc.ctx.email.to_lowercase()));
+        }
+        Ok(())
+    }
+
+    async fn validate_change(&self, hc: &mut HookCtx<'_>, old: Option<&Doc>, doc: &Doc) -> Result<()> {
+        let connection = s(doc, "connection").map(str::trim).filter(|c| !c.is_empty());
+        match old {
+            Some(o) => {
+                if s(o, "connection") != s(doc, "connection") || s(o, "remote_id") != s(doc, "remote_id") {
+                    return Err(Error::field("connection", "a calendar's connection is set when it is made, never changed"));
+                }
+            }
+            None => {
+                if let Some(c) = connection {
+                    let owner = s(doc, "owner").unwrap_or_default().to_lowercase();
+                    if !hc.ctx.is_system && owner != hc.ctx.email.to_lowercase() {
+                        return Err(Error::Forbidden("a calendar is kept in step through its owner's own sign-in".into()));
+                    }
+                    let remote = s(doc, "remote_id").map(str::trim).filter(|r| !r.is_empty());
+                    let Some(remote) = remote else { return Err(Error::field("remote_id", "say which of the provider's calendars")) };
+                    crate::sync::meta_of(hc.kernel, hc.ctx.tenant, c).await?;
+                    let twice: bool = sqlx::query_scalar(
+                        "select exists (select 1 from e_calendar where tenant_id = $1 and owner = $2 and connection = $3 and remote_id = $4)",
+                    )
+                    .bind(hc.ctx.tenant)
+                    .bind(&owner)
+                    .bind(c)
+                    .bind(remote)
+                    .fetch_one(&mut **hc.tx)
+                    .await?;
+                    if twice {
+                        return Err(Error::field("remote_id", "this calendar is kept in step already"));
+                    }
+                }
+            }
+        }
+        if b(doc, "sync_out") {
+            if connection.is_none() {
+                return Err(Error::field("sync_out", "only a calendar kept in step with an outside one receives events"));
+            }
+            let other: bool =
+                sqlx::query_scalar("select exists (select 1 from e_calendar where tenant_id = $1 and owner = $2 and coalesce(sync_out, false) and id <> $3)")
+                    .bind(hc.ctx.tenant)
+                    .bind(s(doc, "owner").unwrap_or_default().to_lowercase())
+                    .bind(util::id(doc, "id"))
+                    .fetch_one(&mut **hc.tx)
+                    .await?;
+            if other {
+                return Err(Error::field("sync_out", "one of your calendars receives your events already"));
+            }
+        }
+        Ok(())
+    }
+
+    async fn after_save(&self, hc: &mut HookCtx<'_>, doc: &Doc, old: Option<&Doc>) -> Result<()> {
+        // A calendar newly kept in step, or one that now receives its owner's events: synced now.
+        let synced = s(doc, "connection").is_some_and(|c| !c.trim().is_empty());
+        if synced && (old.is_none() || old.is_some_and(|o| b(o, "sync_out") != b(doc, "sync_out"))) {
+            crate::sync::queue(hc.tx, hc.ctx.tenant, util::doc_id(doc)?).await?;
+        }
+        Ok(())
+    }
+
+    async fn action(&self, hc: &mut HookCtx<'_>, name: &str, doc: &Doc, params: &Value) -> Result<Option<Value>> {
+        let id = util::doc_id(doc)?;
+        match name {
+            "busy" => Ok(Some(crate::sync::busy(hc.tx, hc.ctx.tenant, s(doc, "owner").unwrap_or_default(), params).await?)),
+            "sync_now" => Ok(Some(json!({"job": crate::sync::queue(hc.tx, hc.ctx.tenant, id).await?}))),
+            "disconnect" => {
+                let sys = util::sys(hc.ctx);
+                // The copies leave as they came, from outside: nobody is told, nothing is pushed.
+                let outside = Ctx { origin: Some("outside".into()), ..sys.clone() };
+                let copies: Vec<Uuid> = sqlx::query_scalar("select id from e_calendar_event where tenant_id = $1 and synced_from = $2")
+                    .bind(hc.ctx.tenant)
+                    .bind(id)
+                    .fetch_all(&mut **hc.tx)
+                    .await?;
+                for c in &copies {
+                    hc.kernel.delete_tx(&outside, hc.tx, "CalendarEvent", *c, None).await?;
+                }
+                // Ferrum's own events in it stay, in another calendar of its owner's.
+                let owner = s(doc, "owner").unwrap_or_default().to_lowercase();
+                let other: Option<Uuid> = sqlx::query_scalar(
+                    "select id from e_calendar where tenant_id = $1 and owner = $2 and id <> $3 order by is_default desc, created_at limit 1",
+                )
+                .bind(hc.ctx.tenant)
+                .bind(&owner)
+                .bind(id)
+                .fetch_optional(&mut **hc.tx)
+                .await?;
+                let other = match other {
+                    Some(o) => o,
+                    None => {
+                        let personal = util::obj(json!({"calendar_name": "Personal", "owner": owner, "tone": "blue", "is_default": true}));
+                        util::doc_id(&hc.kernel.insert_tx(&sys, hc.tx, "Calendar", personal).await?)?
+                    }
+                };
+                sqlx::query("update e_calendar_event set calendar = $3 where tenant_id = $1 and calendar = $2")
+                    .bind(hc.ctx.tenant)
+                    .bind(id)
+                    .bind(other)
+                    .execute(&mut **hc.tx)
+                    .await?;
+                if util::b(doc, "is_default") {
+                    sqlx::query("update e_calendar set is_default = (id = $3) where tenant_id = $1 and owner = $2")
+                        .bind(hc.ctx.tenant)
+                        .bind(&owner)
+                        .bind(other)
+                        .execute(&mut **hc.tx)
+                        .await?;
+                }
+                // Its links and cursor go with it (their foreign keys); the provider is not called.
+                hc.kernel.delete_tx(&sys, hc.tx, "Calendar", id, None).await?;
+                Ok(Some(json!({"removed": copies.len()})))
+            }
+            _ => Ok(None),
+        }
+    }
 }
 
 #[cfg(test)]

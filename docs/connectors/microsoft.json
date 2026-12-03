@@ -1,0 +1,182 @@
+{
+  "base": "https://graph.microsoft.com",
+  "auth": {
+    "type": "oauth",
+    "owner": "person",
+    "provider": {
+      "authorize_url": "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
+      "token_url": "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+      "client_id": "set-your-microsoft-application-id",
+      "client_secret": "client_secret",
+      "params": {
+        "prompt": "select_account"
+      },
+      "scopes": [
+        "openid",
+        "email",
+        "offline_access",
+        "User.Read",
+        "Calendars.ReadWrite",
+        "Mail.Read",
+        "Mail.Send"
+      ],
+      "account_at": "/id_token/preferred_username"
+    }
+  },
+  "headers": {
+    "Prefer": "outlook.timezone=\"UTC\", outlook.body-content-type=\"text\""
+  },
+  "roles": [
+    "Comms User",
+    "Comms Manager"
+  ],
+  "apps": [
+    "comms"
+  ],
+  "limit": {
+    "per": 4,
+    "every": 1,
+    "concurrent": 4
+  },
+  "operations": {
+    "calendars": {
+      "label": "The person's calendars",
+      "path": "/v1.0/me/calendars"
+    },
+    "events_changes": {
+      "label": "Events changed since the cursor, or in the window",
+      "inputs": [
+        "calendar",
+        "cursor",
+        "page",
+        "from",
+        "to"
+      ],
+      "url": "{% if inputs.page %}{{ inputs.page }}{% elif inputs.cursor %}{{ inputs.cursor }}{% else %}https://graph.microsoft.com/v1.0/me/calendars/{{ inputs.calendar | urlencode }}/calendarView/delta?startDateTime={{ inputs.from | urlencode }}&endDateTime={{ inputs.to | urlencode }}{% endif %}"
+    },
+    "event_create": {
+      "label": "Write an event (the same key twice is one event)",
+      "method": "POST",
+      "inputs": [
+        "calendar",
+        "key",
+        "event"
+      ],
+      "path": "/v1.0/me/calendars/{{ inputs.calendar }}/events",
+      "body": "{\"transactionId\": {{ inputs.key | json }}, \"subject\": {{ inputs.event.subject | json }}, \"body\": {\"contentType\": \"text\", \"content\": {{ inputs.event.description | json }}}, \"location\": {\"displayName\": {{ inputs.event.location | json }}}, \"showAs\": {% if inputs.event.free %}\"free\"{% else %}\"busy\"{% endif %}, \"isAllDay\": {{ inputs.event.all_day | json }}, \"start\": {\"dateTime\": {{ inputs.event.start_utc | json }}, \"timeZone\": \"UTC\"}, \"end\": {\"dateTime\": {{ inputs.event.end_utc | json }}, \"timeZone\": \"UTC\"}}"
+    },
+    "event_update": {
+      "label": "Change an event",
+      "method": "PATCH",
+      "inputs": [
+        "calendar",
+        "id",
+        "event"
+      ],
+      "path": "/v1.0/me/events/{{ inputs.id }}",
+      "body": "{\"subject\": {{ inputs.event.subject | json }}, \"body\": {\"contentType\": \"text\", \"content\": {{ inputs.event.description | json }}}, \"location\": {\"displayName\": {{ inputs.event.location | json }}}, \"showAs\": {% if inputs.event.free %}\"free\"{% else %}\"busy\"{% endif %}, \"isAllDay\": {{ inputs.event.all_day | json }}, \"start\": {\"dateTime\": {{ inputs.event.start_utc | json }}, \"timeZone\": \"UTC\"}, \"end\": {\"dateTime\": {{ inputs.event.end_utc | json }}, \"timeZone\": \"UTC\"}}"
+    },
+    "event_delete": {
+      "label": "Remove an event",
+      "method": "DELETE",
+      "inputs": [
+        "calendar",
+        "id"
+      ],
+      "success": [
+        404,
+        410
+      ],
+      "path": "/v1.0/me/events/{{ inputs.id }}"
+    },
+    "mail_changes": {
+      "label": "Mail that arrived since the cursor",
+      "inputs": [
+        "cursor",
+        "page"
+      ],
+      "url": "{% if inputs.page %}{{ inputs.page }}{% elif inputs.cursor %}{{ inputs.cursor }}{% else %}https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$select=id,internetMessageId,from,toRecipients,ccRecipients,receivedDateTime{% endif %}"
+    },
+    "mail_raw": {
+      "label": "One message as it was sent",
+      "inputs": [
+        "id"
+      ],
+      "path": "/v1.0/me/messages/{{ inputs.id }}/$value",
+      "answer": "text"
+    },
+    "mail_send": {
+      "label": "Send a message",
+      "method": "POST",
+      "inputs": [
+        "raw",
+        "key"
+      ],
+      "path": "/v1.0/me/sendMail",
+      "headers": {
+        "content-type": "text/plain"
+      },
+      "body": "{{ inputs.raw }}"
+    }
+  },
+  "meta": {
+    "comms": {
+      "calendars": {
+        "items_at": "/value",
+        "id": "/id",
+        "name": "/name",
+        "primary": "/isDefaultCalendar"
+      },
+      "changes": {
+        "items_at": "/value",
+        "next_at": "/@odata.nextLink",
+        "cursor_at": "/@odata.deltaLink",
+        "reset": {
+          "at": "/error/code",
+          "equals": "syncStateNotFound"
+        }
+      },
+      "event": {
+        "id": "/id",
+        "ours": "/transactionId",
+        "removed": {
+          "at": "/@removed"
+        },
+        "subject": "/subject",
+        "start": "/start/dateTime",
+        "start_date": null,
+        "end": "/end/dateTime",
+        "end_date": null,
+        "all_day": "/isAllDay",
+        "location": "/location/displayName",
+        "description": "/body/content",
+        "free": {
+          "at": "/showAs",
+          "equals": "free"
+        },
+        "mine": "/isOrganizer",
+        "updated": "/lastModifiedDateTime",
+        "etag": "/@odata.etag",
+        "ical_uid": "/iCalUId"
+      },
+      "mail": {
+        "changes": {
+          "items_at": "/value",
+          "id": "/id",
+          "next_at": "/@odata.nextLink",
+          "cursor_at": "/@odata.deltaLink",
+          "reset": {
+            "at": "/error/code",
+            "equals": "syncStateNotFound"
+          }
+        },
+        "raw": {
+          "text": true
+        },
+        "send": {
+          "encoding": "base64"
+        }
+      }
+    }
+  }
+}

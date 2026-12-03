@@ -281,6 +281,15 @@ impl DocHook for EventHook {
             if (s(doc, "owner").is_none() || !hc.ctx.is_system) && !hc.ctx.user.is_nil() {
                 doc.insert("owner".into(), json!(hc.ctx.email.to_lowercase()));
             }
+            // An app's call puts the event in a person's calendar: an active person of the workspace.
+            if hc.ctx.app.is_some()
+                && let Some(owner) = s(doc, "owner").map(str::to_lowercase)
+            {
+                if util::user_id(hc.tx, hc.ctx.tenant, &owner).await?.is_none() {
+                    return Err(Error::field("owner", "an active person"));
+                }
+                doc.insert("owner".into(), json!(owner));
+            }
             if s(doc, "ical_uid").is_none() || !hc.ctx.is_system {
                 doc.insert("ical_uid".into(), json!(event.map(|i| format!("{i}@ferrum"))));
             }
@@ -373,6 +382,16 @@ impl DocHook for EventHook {
         if doc.contains_key("created_at") && !is_organizer(hc.ctx, doc) {
             return Err(Error::Forbidden("only the organizer can change this event; attendees answer with RSVP".into()));
         }
+        if doc.contains_key("created_at") && !hc.ctx.is_system {
+            // An app's record keeps this event (a booking): people change it through that app.
+            if b(doc, "locked") {
+                return Err(Error::Forbidden("kept by its record's app".into()));
+            }
+            // A copy of an outside event its owner does not organise there changes where it came from.
+            if b(doc, "fetched") && s(doc, "synced_from").is_some() {
+                return Err(Error::Forbidden("an event copied from an outside calendar is changed where it came from".into()));
+            }
+        }
         if !hc.ctx.is_system
             && let (Some(e), Some(r)) = (s(doc, "reference_entity"), id(doc, "reference_id"))
             && hc.kernel.get_tx(hc.ctx, hc.tx, e, r, false).await.is_err()
@@ -383,7 +402,15 @@ impl DocHook for EventHook {
     }
 
     async fn after_save(&self, hc: &mut HookCtx<'_>, doc: &Doc, old: Option<&Doc>) -> Result<()> {
+        // Written from an outside calendar (src/sync.rs): no invitation, no notice, and nothing to push back.
+        if hc.ctx.origin.as_deref() == Some("outside") {
+            return Ok(());
+        }
         let event = util::doc_id(doc)?;
+        // The people of the event who keep an outside calendar receiving their events: theirs is pushed.
+        let mut people: Vec<String> = attendees(doc).into_iter().map(|a| a.0).collect();
+        people.push(lower(s(doc, "owner")));
+        crate::sync::queue_for(hc.tx, hc.ctx.tenant, &people).await?;
         let subject = s(doc, "subject").unwrap_or("(no title)").to_string();
         let cancelled = s(doc, "status") == Some("Cancelled");
         let cancelled_now = cancelled && old.is_some_and(|o| s(o, "status") != Some("Cancelled"));
@@ -439,12 +466,21 @@ impl DocHook for EventHook {
     }
 
     async fn before_delete(&self, hc: &mut HookCtx<'_>, doc: &Doc) -> Result<()> {
-        if b(doc, "fetched") && !hc.ctx.user.is_nil() {
+        if b(doc, "fetched") && !hc.ctx.is_system {
             return Err(Error::Forbidden("a subscribed calendar's events come from its address; remove the subscription instead".into()));
+        }
+        if b(doc, "locked") && !hc.ctx.is_system {
+            return Err(Error::Forbidden("kept by its record's app".into()));
         }
         if !is_organizer(hc.ctx, doc) {
             return Err(Error::Forbidden("only the organizer can delete this event".into()));
         }
+        if hc.ctx.origin.as_deref() == Some("outside") {
+            return Ok(());
+        }
+        let mut people: Vec<String> = attendees(doc).into_iter().map(|a| a.0).collect();
+        people.push(lower(s(doc, "owner")));
+        crate::sync::queue_for(hc.tx, hc.ctx.tenant, &people).await?;
         if s(doc, "status") == Some("Cancelled") || series(doc).is_none_or(|sr| sr.rule.is_none() && sr.end < util::now()) {
             return Ok(());
         }
@@ -670,7 +706,7 @@ async fn invitations(k: &Kernel, ctx: &Ctx) -> Result<Value> {
 }
 
 /// Merges overlapping intervals.
-fn merge(mut v: Vec<(DateTime<Utc>, DateTime<Utc>)>) -> Vec<(DateTime<Utc>, DateTime<Utc>)> {
+pub(crate) fn merge(mut v: Vec<(DateTime<Utc>, DateTime<Utc>)>) -> Vec<(DateTime<Utc>, DateTime<Utc>)> {
     v.sort();
     let mut out: Vec<(DateTime<Utc>, DateTime<Utc>)> = Vec::new();
     for (s, e) in v {
@@ -1396,6 +1432,7 @@ pub async fn handle(k: &Kernel, ctx: &Ctx, req: &SiteRequest, path: &[&str]) -> 
         }
         ("DELETE", ["events", e]) => shared_delete(k, ctx, uuid(e)?).await?,
         ("GET", ["groups"]) => crate::calendars::groups(k, ctx).await?,
+        ("GET", ["outside"]) => crate::sync::outside(k, ctx, util::param(req, "connection")).await?,
         (_, ["rooms", rest @ ..]) => crate::rooms::handle(k, ctx, req, rest).await?,
         ("POST", ["subscriptions"]) => crate::subscribe::subscribe(k, ctx, util::body_json(req)?, false).await?,
         ("POST", ["subscriptions", c, "refresh"]) => crate::calendars::refresh(k, ctx, uuid(c)?).await?,

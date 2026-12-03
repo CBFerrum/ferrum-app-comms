@@ -34,6 +34,7 @@ mod rooms;
 pub mod routes;
 mod site;
 pub mod subscribe;
+mod sync;
 mod tasks;
 mod template;
 mod util;
@@ -72,6 +73,7 @@ pub fn register(hooks: &mut HookRegistry) {
         .register("ChatWebhook", Arc::new(chat::WebhookHook))
         .register("Meeting", Arc::new(hosts::MeetingHook))
         .register("CalendarEvent", Arc::new(calendar::EventHook))
+        .register("Calendar", Arc::new(calendars::CalendarHook))
         .register("CalendarTask", Arc::new(tasks::TaskHook))
         .register("HolidayCalendar", Arc::new(holidays::HolidayHook))
         .register("CommsSettings", Arc::new(hosted::SettingsHook))
@@ -85,6 +87,7 @@ pub fn register(hooks: &mut HookRegistry) {
     hooks.add_personal_held(Arc::new(chat::Reactions));
     hooks.add_job_handler(Arc::new(preview::LinkPreviews { stand_in: false }));
     hooks.add_job_handler(Arc::new(hosts::MeetCommand));
+    hooks.add_job_handler(Arc::new(sync::CalendarSync));
     hooks.add_personal_held(Arc::new(meetings::Attendance));
     // The programs beside the server whose files Comms renders as they start (`ferrum task render service:<name>`).
     hooks.add_companion("meet", Arc::new(meet::Service));
@@ -115,6 +118,7 @@ pub async fn maintenance_with(k: &Kernel, tenant: Uuid, mailboxes: &dyn MailboxC
         ("reminders", calendar::fire_reminders(k, tenant).await),
         ("task reminders", tasks::fire_task_reminders(k, tenant).await),
         ("calendar subscriptions", subscribe::run(k, tenant, SUBSCRIBE_BUDGET).await),
+        ("outside calendars", sync::due(k, tenant).await),
         ("meeting attendance", meetings::upkeep(k, tenant).await),
         ("meeting removals", hosts::purge(k, tenant).await.map(|n| n as usize)),
         ("meeting knocks", lobby::purge(k, tenant).await.map(|n| n as usize)),

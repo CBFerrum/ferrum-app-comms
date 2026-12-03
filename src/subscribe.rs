@@ -340,7 +340,9 @@ pub async fn subscribe(k: &Kernel, ctx: &Ctx, body: Map<String, Value>, allow_pr
     let mut tx = k.db.tenant_tx(ctx.tenant).await?;
     crate::calendars::ensure_default(k, &mut tx, ctx, &me).await?;
     let doc =
-        util::obj(json!({"calendar_name": name, "owner": me, "tone": tone, "is_subscription": true, "feed_url": url, "feed_label": label, "remind": remind}));
+        util::obj(json!({"calendar_name": name, "owner": me, "tone": tone, "is_subscription": true, "feed_url": url, "feed_label": label, "remind": remind,
+                    // A subscription makes nobody busy unless its owner says so (it is someone else's calendar).
+                    "counts_busy": false}));
     let made = k.insert_tx(&util::sys(ctx), &mut tx, "Calendar", doc).await?;
     let id = util::doc_id(&made)?;
     let feed = events_of(&text, id, remind)
