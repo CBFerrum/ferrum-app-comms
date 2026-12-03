@@ -31,6 +31,8 @@ mod chat_ops;
 mod headers;
 #[path = "comms_it/holidays.rs"]
 mod holidays;
+#[path = "comms_it/mail_out.rs"]
+mod mail_out;
 #[path = "comms_it/meet_rooms.rs"]
 mod meet_rooms;
 #[path = "comms_it/spam.rs"]
@@ -1696,6 +1698,7 @@ BEGIN:VEVENT\r\nUID:ext-2@example.com\r\nSUMMARY:Holiday\r\nDTSTART;VALUE=DATE:2
     assert_eq!(names, ["Alice Rao"], "the meeting keeps the others' words");
     app_inbound(&t, &admin, &users, &smtp).await;
     mail_sockets(&t, mgr, &smtp, port).await;
+    mail_out::mail_out(&t, &users, &smtp).await;
     tasks::calendar_tasks(&t, &admin, &users).await;
     holidays::holiday_calendars(&t, &users).await;
     chat_ops::chat_routes(&t, &users).await;

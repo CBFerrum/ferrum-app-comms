@@ -227,6 +227,22 @@ impl DocHook for AccountHook {
     }
 
     async fn action(&self, hc: &mut HookCtx<'_>, name: &str, doc: &Doc, _params: &Value) -> Result<Option<Value>> {
+        if name == "sender" {
+            // Can this account send now, and from which address: the checks a send makes, and whether the address's domain
+            // is the workspace's and proven. Nothing changes.
+            let account = util::doc_id(doc)?;
+            let acc = load(hc.kernel, hc.tx, hc.ctx.tenant, account).await?.ok_or_else(|| Error::NotFound("Email Account".into()))?;
+            let why = crate::mail::why_not_send(&acc);
+            let domain = acc.address.rsplit_once('@').map(|(_, d)| d.to_ascii_lowercase());
+            let verified = match domain {
+                Some(d) => {
+                    crate::outbound::on_workspace_domain(hc.kernel, hc.tx, hc.ctx.tenant, &acc.address).await?
+                        && hc.kernel.domain_proven(hc.ctx.tenant, &d).await?
+                }
+                None => false,
+            };
+            return Ok(Some(json!({"can_send": why.is_none(), "address": acc.address, "domain_verified": verified, "why_not": why})));
+        }
         if name != "rotate_inbound_token" {
             return Ok(None);
         }

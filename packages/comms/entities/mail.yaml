@@ -108,6 +108,15 @@
         completion: The account has a new secret inbound address and the one before no longer takes mail
         answer_once: {fields: [token, path, url], then: "Make a new address with New Inbound Webhook URL"}
         returns: {type: object, properties: {token: {type: string}, path: {type: string}, url: {type: [string, "null"]}, note: {type: string}}}
+    - name: sender
+      label: Can It Send
+      permission: read
+      read_only: true
+      hidden: true
+      contract:
+        effect: query
+        returns: {type: object, properties: {can_send: {type: boolean}, address: {type: string}, domain_verified: {type: boolean}, why_not: {type: [string, "null"]}}}
+        completion: "Nothing changes; says whether this account can send now and from which address"
   form:
     - {label: Account, fields: [account_name, email_address, display_name, company]}
     - {label: Sending (SMTP), fields: [enable_outgoing, default_outgoing, smtp_host, smtp_port, smtp_security, smtp_username, smtp_password, signature]}

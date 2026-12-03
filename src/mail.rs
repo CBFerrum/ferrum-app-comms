@@ -952,8 +952,8 @@ async fn send_doc(k: &Kernel, doc: &Doc, account: Option<&Account>, files: Vec<F
     };
     match account {
         Some(acc) => {
-            if !acc.enable_outgoing {
-                return Err(SendError::permanent(format!("the email account {} does not send mail", acc.name)));
+            if let Some(why) = why_not_send(acc) {
+                return Err(SendError::permanent(why));
             }
             let server = acc.smtp.as_ref().ok_or_else(|| SendError::permanent(format!("the email account {} has no SMTP host", acc.name)))?;
             let from = from_mailbox(acc).map_err(SendError::permanent)?;
@@ -1014,12 +1014,57 @@ async fn send_doc(k: &Kernel, doc: &Doc, account: Option<&Account>, files: Vec<F
     }
 }
 
+/// Why an account cannot send mail now, in the words a failed send gives: it does not send, it has no SMTP host, or its
+/// own address is invalid. None when it can. One place for `deliver` and for the account's `sender` operation.
+pub(crate) fn why_not_send(acc: &Account) -> Option<String> {
+    if !acc.enable_outgoing {
+        return Some(format!("the email account {} does not send mail", acc.name));
+    }
+    if acc.smtp.is_none() {
+        return Some(format!("the email account {} has no SMTP host", acc.name));
+    }
+    from_mailbox(acc).err()
+}
+
+/// One `comms.mail_settled` event for each final state an outgoing mail reaches (`Sent`, `Failed`, `Withheld`), however
+/// often the send job runs: the state is written to `comms_mail_settled` first, and only the first writer tells. The
+/// payload names the mail and what became of it; no address, no subject.
+async fn settled(tx: &mut Tx, tenant: Uuid, comm: Uuid, status: &str) -> Result<()> {
+    let first = sqlx::query("insert into comms_mail_settled (tenant_id, communication, status) values ($1, $2, $3) on conflict do nothing")
+        .bind(tenant)
+        .bind(comm)
+        .bind(status)
+        .execute(&mut **tx)
+        .await?
+        .rows_affected();
+    if first == 0 {
+        return Ok(());
+    }
+    let (message_id, error, entity, record): (Option<String>, Option<String>, Option<String>, Option<String>) =
+        sqlx::query_as("select message_id, error, reference_entity, reference_id from e_communication where tenant_id = $1 and id = $2")
+            .bind(tenant)
+            .bind(comm)
+            .fetch_optional(&mut **tx)
+            .await?
+            .unwrap_or_default();
+    let payload = json!({
+        "communication": comm,
+        "status": status,
+        "message_id": message_id,
+        "error": error.map(|e| util::cut(&e, 500)),
+        "reference_entity": entity,
+        "reference_id": record,
+    });
+    ferrum_kernel::outbox::enqueue(tx, tenant, "comms.mail_settled", Some("Communication"), Some(comm), payload).await?;
+    Ok(())
+}
+
 /// A communication none of whose recipients may be contacted for it: withheld, saying who and why.
 async fn withhold(k: &Kernel, tenant: Uuid, doc: &Doc, who: &[String]) -> Result<String> {
     let comm = util::doc_id(doc)?;
     let why = format!("not sent: {} may not be contacted for it (consent to marketing withdrawn, or processing restricted)", who.join(", "));
     let mut tx = k.db.tenant_tx(tenant).await?;
-    sqlx::query(
+    let changed = sqlx::query(
         "update e_communication set status = 'Withheld', error = $3, next_attempt_at = null, version = version + 1, updated_at = now() \
          where tenant_id = $1 and id = $2 and status = 'Sending'",
     )
@@ -1027,7 +1072,11 @@ async fn withhold(k: &Kernel, tenant: Uuid, doc: &Doc, who: &[String]) -> Result
     .bind(comm)
     .bind(&why)
     .execute(&mut *tx)
-    .await?;
+    .await?
+    .rows_affected();
+    if changed > 0 {
+        settled(&mut tx, tenant, comm, "Withheld").await?;
+    }
     tx.commit().await?;
     Ok("Withheld".into())
 }
@@ -1050,7 +1099,7 @@ async fn record(
         Err(e) if e.permanent || attempts >= settings.max_attempts => ("Failed", Some(e.message), None),
         Err(e) => ("Queued", Some(e.message), Some(backoff_secs(attempts))),
     };
-    sqlx::query(
+    let changed = sqlx::query(
         "update e_communication set status = $3, error = $4, delivered_to = $5, \
          next_attempt_at = case when $6::bigint is null then null else now() + make_interval(secs => $6::bigint) end, \
          sent_at = case when $3 = 'Sent' then now() else sent_at end, version = version + 1, updated_at = now() \
@@ -1063,7 +1112,12 @@ async fn record(
     .bind(&delivered)
     .bind(retry_in)
     .execute(&mut *tx)
-    .await?;
+    .await?
+    .rows_affected();
+    // Sent or given up settles it (once); a retry that will run again does not.
+    if changed > 0 && matches!(status, "Sent" | "Failed") {
+        settled(&mut tx, tenant, comm, status).await?;
+    }
     if let Some(user) = creator {
         if status == "Failed" {
             let title = format!("Email not delivered: {}", s(doc, "subject").unwrap_or("(no subject)"));
@@ -1107,6 +1161,7 @@ pub async fn retry_due(k: &Kernel, tenant: Uuid, budget: Duration) -> Result<usi
     .fetch_all(&mut *tx)
     .await?;
     for (comm, creator, subject) in stuck {
+        settled(&mut tx, tenant, comm, "Failed").await?;
         let Some(user) = creator else { continue };
         let title = format!("Email not delivered: {}", subject.as_deref().unwrap_or("(no subject)"));
         notify::send_kind(&mut tx, tenant, user, "comms.undelivered", "inapp", &util::cut(&title, 200), Some(INTERRUPTED), Some("Communication"), Some(comm))
