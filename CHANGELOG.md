@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.40.0
+
+Database change: phone trunks, lines and calls (`sql/008_phone.sql`). The package `comms` is 0.17.0.
+Items S14-14 (a workspace's phone lines: calls come in, ring, are answered and are placed; event `comms.call_finished`),
+S14-15 (recordings, voicemail, retention, erasure, dialling in to a meeting) and S14-16 (the phone screens).
+
+## 0.39.0
+
+Database change: EmailAccount gains `transport`, `connection`, `owner`, `known_only`, `mail_cursor`. Interface change:
+Outside calendars, My mailbox and Inbound routes screens. The package `comms` is 0.16.0.
+Items S2-C4 (a mailbox read and sent through its owner's own sign-in), S2-C1 (six text and chat providers as data,
+switched off), S14-6 (Slack and Teams connections, switched off) and S2-C5 (the screens).
+
+## 0.38.0
+
+Database change: Calendar gains `connection`, `remote_id`, `sync_out`, `counts_busy`, `sync_state`, `sync_note`,
+`synced_at`, `sync_failures`; CalendarEvent gains `synced_from`, `free`, `locked`; the tables `comms_calendar_link` and
+`comms_calendar_cursor` (`sql/007`). The package `comms` is 0.15.0.
+Item S2-C3: a person's Google or Microsoft calendar kept in step through their own sign-in; other apps read busy times and
+write locked events (`comms.calendar.busy`, event `comms.calendar_busy_changed`).
+
+## 0.37.0
+
+Database change: `comms_mail_settled` (`sql/004`), RecordMeeting (`sql/005`), InboundRoute (`sql/006`, which drops
+`comms_mail_route`); Communication gains `attachments_refused`. The package `comms` is 0.14.0.
+Items comms-merge (Chat's operations, mail send and retry, spam), comms-agent (every operation says what an agent's call
+of it is), comms-mail-out (`comms.mail_settled`, `comms.email_account.sender`), comms-meetings (`comms.record_meeting.*`),
+S2-C2 (inbound routes through the target app's own operation), comms-routes-2 (calendar, feed, hours, Meet room, mail
+settings and seen writes through declared operations) and S7-X3 (a message with a refused attachment is kept, without
+it, and says so).
+
 ## 0.36.0
 
 Database change: new entities Calendar Task and Holiday Calendar; Calendar gains `holiday_calendar`; Communication gains

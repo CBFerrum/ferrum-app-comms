@@ -474,6 +474,62 @@ Everything Comms adds is ordinary Ferrum metadata and Rust, so its records get l
 
 **What the tests exercise.** This repository's workflow starts a real Stalwart (`tests/stalwart.sh`) for the hosted-mail tests; run without `FERRUM_MAIL_URL` they print "hosted mail skipped" and return. The mail server's `admin-secret` file is checked with a stand-in that reads it as Stalwart would. LiveKit's own server is used only where `livekit-server` is installed (`FERRUM_TEST_LIVEKIT`, else on the PATH), which the workflow does not do. Recording calls are tested against a stand-in for LiveKit Egress, so recording has not been run against a real Egress. SMTP sending and IMAP polling are tested against a fake SMTP server and a fake IMAP mailbox written in the tests, not a real mail server.
 
+## 🧩 Using it from another app
+
+Another app reaches Comms only through its operations, declared in its own package's `uses` and called with
+`Kernel::call_tx`, and through the events it sinks. A connector manifest's `requires: comms` names the app version of the
+newest of these it calls: I-4's new parts, I-5 and I-7 need Comms `>=0.37`, I-6 `>=0.38`, I-8 `>=0.40`.
+
+**I-4, a mail another app sends.** `comms.communication.create` (`uses` `">=0.13.5, <1"`): `{"values": {"channel": "Email",
+"direction": "Sent", "subject", "content" (HTML), "text_content", "recipients" (comma separated), "cc", "reference_entity",
+"reference_id", "reply_to_address", "in_reply_to", "mail_references" (space separated), "headers" (only List-Unsubscribe and
+List-Unsubscribe-Post are taken), "email_account" (optional), "seen": true}}`, and also `purpose` (`Marketing` |
+`Transactional`), `attachments` (`[{id}]` of files the caller may read) and, from an app's call only, `ics`. The answer is
+the stored record (`id`, `message_id`). The default sending account is found with `comms.email_account.list` filtered on
+`enable_outgoing` and `default_outgoing`. From package 0.14.0: the event `comms.mail_settled` `{communication, status:
+Sent | Failed | Withheld, message_id, error, reference_entity, reference_id}` (no address, no subject), sent once per
+state; and `comms.email_account.sender` (`uses` `">=0.14.0, <1"`): `{"id"}` → `{can_send, address, domain_verified,
+why_not}`.
+
+**I-5, a video meeting of another app's record** (`uses` `">=0.14.0, <1"`): `comms.record_meeting.open` `{"params":
+{reference_entity, reference_id, title, starts_at, ends_at, host}}` → `{id, made, starts_at, ends_at}` (the record's open
+meeting when it has one; refusals "a meeting belongs to a record: say which", "a meeting ends after it starts", "no
+meeting server is set up"), written in the caller's transaction; `.reschedule` `{id, params: {starts_at, ends_at}}`
+("the meeting has ended"); `.guest_link` `{id, params: {name, email}}` → `{url, expires_at}` (the same input, the same
+link; it stops two hours after the end or when the meeting ends); `.member_link` `{id}` → `{url}`; `.end` `{id}` →
+`{id, ended_at}` (the room is closed after the commit, tried again while the server cannot be reached); `.attendance`
+`{id}` → `{attendees: [{user, email, name, first_joined, last_seen, seconds, joinings}]}`; `.list` filtered on
+`reference_entity`, `reference_id`. The Rust `meetings::` functions stay public until Learn calls these.
+
+**I-6, calendars for another app** (`uses` `">=0.15.0, <1"`): `comms.calendar.list` (`{"filters": [["owner", "=",
+<e-mail>]]}`; read `id`, `counts_busy`); `comms.calendar.busy` `{"id", "params": {from, to, except_entity, except_id}}`
+(at most 62 days) → `{owner, busy: [{start, end}]}`, the owner's merged busy times over every calendar of theirs that
+counts, a caller's own records left out by `except_entity` (and `except_id`); `comms.calendar_event.create` / `.update` /
+`.delete` with `owner` (an active person's address), `locked: true`, `reference_entity`, `reference_id` and, on update,
+`status` (a cancelled record keeps its event, Cancelled): people cannot change or delete a locked event ("kept by its
+record's app"). The event `comms.calendar_busy_changed` `{owner, from, to}` says a person's busy times changed from outside.
+
+**I-7, a message that becomes another app's record** (`uses` `">=0.14.0, <1"`): `comms.inbound_route.create` /
+`.update` / `.delete` / `.list` with `{channel, address, target_entity, operation, record, mapping, verified_only,
+keep_in_mailbox, enabled}`; an app's call makes a managed route. The target action is given those of `communication,
+message_id, in_reply_to, references, from, from_name, to, cc, subject, text, attachments, headers, recipient, token,
+verified, channel, received_at, reference_entity, reference_id` it declares, and answers `{entity, id}`; Comms calls it
+with the key `inbound:{route}:{message_id}` in a savepoint, and a refusal leaves the message stored with `route_error`.
+The event `comms.message_routed` `{route, entity, record, channel}`.
+
+**I-8, a phone call's end** (`uses` `">=0.17.0, <1"`): the event `comms.call_finished` `{call, line, direction, state,
+recording}` (no number), once per call; `comms.phone_call.read` gives `other_number`, `line`, `state`, `started_at`,
+`reference_entity`, `reference_id`.
+
+**Chat apps.** Comms offers, switched off, the connections `chat_slack` (operation `post`: `channel`, `text`, `blocks`),
+`chat_slack_people` (each person's own Slack sign-in) and `chat_teams` (operation `post`: `text`, `open_url`,
+`open_label`), all for Projects, ITSM, Objectives and Helpdesk. Slack: make a Slack app with the bot scopes `chat:write`,
+`im:write` and `users:read.email`, give its bot token as the secret `bot_token` and its signing secret as
+`signing_secret`, and set its Interactivity request address to the connection's inbound address
+(`/api/connections/inbound/{id}`); `chat_slack_people` takes the app's OpenID client id and secret. Teams: in the channel,
+Workflows, "Post to a channel when a webhook request is received"; the address it gives becomes the connection's `base` and
+`path`, and its `sig` the secret `sig`.
+
 ## 📊 How it compares
 
 Mail and Calendar are compared with Gmail and Google Calendar in Google Workspace, Outlook in Microsoft 365, Zoho Mail and Nextcloud, the open and self-hosted option. Chat is compared with Slack, Microsoft Teams, Mattermost and Nextcloud Talk. Meet is compared with Google Meet, Zoom, Microsoft Teams and Jitsi Meet.
