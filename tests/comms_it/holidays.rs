@@ -73,7 +73,7 @@ pub(super) async fn holiday_calendars(t: &T, users: &HashMap<String, Ctx>) {
     );
     // Upkeep tries it (the address does not exist: the failure is the subscription's own status, and nothing else stops).
     t.maintenance(&FakeImap::default()).await;
-    let after: (String, i32) = {
+    let after: (String, i64) = {
         let mut tx = k.db.tenant_tx(t.tenant).await.unwrap();
         let row = sqlx::query_as("select coalesce(fetch_result, ''), coalesce(fetch_failures, 0) from e_calendar where tenant_id = $1 and id = $2")
             .bind(t.tenant)
