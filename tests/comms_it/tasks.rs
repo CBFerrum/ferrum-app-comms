@@ -80,10 +80,7 @@ pub(super) async fn calendar_tasks(t: &T, admin: &Ctx, users: &HashMap<String, C
     tokio::join!(t.maintenance(&imap), t.maintenance(&imap));
     assert_eq!(t.notifications(alice, "Task due: Pay the courier").await, 1, "one notification for one due time");
     let kind: String = t
-        .scalar(
-            "select reference_entity from notification where tenant_id = $1 and title = 'Task due: Pay the courier' and ($2::uuid is null or true) limit 1",
-            None,
-        )
+        .scalar("select entity from notification where tenant_id = $1 and title = 'Task due: Pay the courier' and ($2::uuid is null or true) limit 1", None)
         .await;
     assert_eq!(kind, "CalendarTask");
     assert_eq!(t.notifications(bob, "Task due: %").await, 0, "only the owner is told");
