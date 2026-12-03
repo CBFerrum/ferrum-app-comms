@@ -1,0 +1,60 @@
+{
+  "kind": "chat",
+  "name": "WhatsApp Cloud API",
+  "label": "Meta: WhatsApp Cloud API",
+  "description": {
+    "url": "https://graph.facebook.com/v21.0/{{ secret.phone_number_id }}/messages",
+    "method": "POST",
+    "headers": {
+      "Authorization": "Bearer {{ secret.access_token }}",
+      "Content-Type": "application/json"
+    },
+    "body": "{% if template_name %}{\"messaging_product\":\"whatsapp\",\"to\":{{ to|replace('+','')|json }},\"type\":\"template\",\"template\":{\"name\":{{ template_name|json }},\"language\":{\"code\":{{ language|json }}},\"components\":[{\"type\":\"body\",\"parameters\":[{% for v in values %}{\"type\":\"text\",\"text\":{{ v|json }}}{% if not loop.last %},{% endif %}{% endfor %}]}]}}{% else %}{\"messaging_product\":\"whatsapp\",\"to\":{{ to|replace('+','')|json }},\"type\":\"text\",\"text\":{\"body\":{{ text|json }}}}{% endif %}",
+    "id_at": "/messages/0/id",
+    "error_at": "/error/message",
+    "temporary": [
+      429,
+      500,
+      503
+    ],
+    "price": {
+      "each": "0.0042",
+      "currency": "USD"
+    },
+    "inbound": {
+      "auth": "hmac",
+      "header": "X-Hub-Signature-256",
+      "secret": "app_secret",
+      "handshake": {
+        "token": "hub.verify_token",
+        "challenge": "hub.challenge",
+        "secret": "verify_token",
+        "expect": {
+          "hub.mode": "subscribe"
+        }
+      },
+      "reports_at": "/entry/0/changes/0/value/statuses",
+      "id_at": "/id",
+      "status_at": "/status",
+      "statuses": {
+        "sent": "sent",
+        "delivered": "delivered",
+        "read": "delivered",
+        "failed": "failed"
+      },
+      "error_at": "/errors/0/title",
+      "replies_at": "/entry/0/changes/0/value/messages",
+      "from_at": "/from",
+      "from_plus": true,
+      "text_at": "/text/body",
+      "reply_id_at": "/id",
+      "stop": [
+        "STOP",
+        "UNSUBSCRIBE"
+      ],
+      "start": [
+        "START"
+      ]
+    }
+  }
+}

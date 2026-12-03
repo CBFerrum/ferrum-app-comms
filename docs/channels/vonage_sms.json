@@ -1,0 +1,54 @@
+{
+  "kind": "text",
+  "name": "Vonage SMS",
+  "label": "Vonage: text messages",
+  "description": {
+    "url": "https://api.nexmo.com/v1/messages",
+    "method": "POST",
+    "headers": {
+      "Authorization": "Basic {{ (secret.api_key ~ \":\" ~ secret.api_secret) | b64 }}",
+      "Content-Type": "application/json"
+    },
+    "body": "{\"message_type\":\"text\",\"channel\":\"sms\",\"to\":{{ to|replace('+','')|json }},\"from\":{{ from|json }},\"text\":{{ text|json }}}",
+    "from": "{{ secret.sender }}",
+    "id_at": "/message_uuid",
+    "error_at": "/title",
+    "temporary": [
+      429,
+      500,
+      503
+    ],
+    "inbound": {
+      "auth": "token",
+      "secret": "inbound_token",
+      "id_at": "/message_uuid",
+      "status_at": "/status",
+      "statuses": {
+        "submitted": "sent",
+        "delivered": "delivered",
+        "rejected": "failed",
+        "undeliverable": "failed"
+      },
+      "error_at": "/error/title",
+      "cost_at": "/usage/price",
+      "currency_at": "/usage/currency",
+      "from_at": "/from",
+      "from_plus": true,
+      "text_at": "/text",
+      "reply_id_at": "/message_uuid",
+      "stop": [
+        "STOP",
+        "STOPALL",
+        "UNSUBSCRIBE",
+        "CANCEL",
+        "END",
+        "QUIT"
+      ],
+      "start": [
+        "START",
+        "YES",
+        "UNSTOP"
+      ]
+    }
+  }
+}

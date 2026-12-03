@@ -1,0 +1,59 @@
+{
+  "kind": "text",
+  "name": "Plivo SMS",
+  "label": "Plivo: text messages",
+  "description": {
+    "url": "https://api.plivo.com/v1/Account/{{ secret.auth_id }}/Message/",
+    "method": "POST",
+    "headers": {
+      "Authorization": "Basic {{ (secret.auth_id ~ \":\" ~ secret.auth_token) | b64 }}",
+      "Content-Type": "application/json"
+    },
+    "body": "{\"src\":{{ from|json }},\"dst\":{{ to|replace('+','')|json }},\"text\":{{ text|json }},\"url\":{{ (inbound ~ '?token=' ~ secret.inbound_token)|json }}}",
+    "from": "{{ secret.sender }}",
+    "id_at": "/message_uuid/0",
+    "error_at": "/error",
+    "temporary": [
+      429,
+      500,
+      503
+    ],
+    "price": {
+      "each": "0.0050",
+      "currency": "USD"
+    },
+    "inbound": {
+      "auth": "token",
+      "secret": "inbound_token",
+      "id_at": "/MessageUUID",
+      "status_at": "/Status",
+      "statuses": {
+        "queued": "sent",
+        "sent": "sent",
+        "delivered": "delivered",
+        "undelivered": "failed",
+        "failed": "failed",
+        "rejected": "failed"
+      },
+      "error_at": "/ErrorCode",
+      "cost_at": "/TotalAmount",
+      "from_at": "/From",
+      "from_plus": true,
+      "text_at": "/Text",
+      "reply_id_at": "/MessageUUID",
+      "stop": [
+        "STOP",
+        "STOPALL",
+        "UNSUBSCRIBE",
+        "CANCEL",
+        "END",
+        "QUIT"
+      ],
+      "start": [
+        "START",
+        "YES",
+        "UNSTOP"
+      ]
+    }
+  }
+}

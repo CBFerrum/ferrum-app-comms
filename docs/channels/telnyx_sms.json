@@ -1,0 +1,57 @@
+{
+  "kind": "text",
+  "name": "Telnyx SMS",
+  "label": "Telnyx: text messages",
+  "description": {
+    "url": "https://api.telnyx.com/v2/messages",
+    "method": "POST",
+    "headers": {
+      "Authorization": "Bearer {{ secret.api_key }}",
+      "Content-Type": "application/json"
+    },
+    "body": "{\"from\":{{ from|json }},\"to\":{{ to|json }},\"text\":{{ text|json }},\"webhook_url\":{{ (inbound ~ '?token=' ~ secret.inbound_token)|json }}}",
+    "from": "{{ secret.sender }}",
+    "id_at": "/data/id",
+    "error_at": "/errors/0/detail",
+    "temporary": [
+      429,
+      500,
+      503
+    ],
+    "cost_at": "/data/cost/amount",
+    "currency_at": "/data/cost/currency",
+    "inbound": {
+      "auth": "token",
+      "secret": "inbound_token",
+      "id_at": "/data/payload/id",
+      "status_at": "/data/payload/to/0/status",
+      "statuses": {
+        "queued": "sent",
+        "sending": "sent",
+        "sent": "sent",
+        "delivered": "delivered",
+        "sending_failed": "failed",
+        "delivery_failed": "failed"
+      },
+      "error_at": "/data/payload/errors/0/detail",
+      "cost_at": "/data/payload/cost/amount",
+      "currency_at": "/data/payload/cost/currency",
+      "from_at": "/data/payload/from/phone_number",
+      "text_at": "/data/payload/text",
+      "reply_id_at": "/data/payload/id",
+      "stop": [
+        "STOP",
+        "STOPALL",
+        "UNSUBSCRIBE",
+        "CANCEL",
+        "END",
+        "QUIT"
+      ],
+      "start": [
+        "START",
+        "YES",
+        "UNSTOP"
+      ]
+    }
+  }
+}

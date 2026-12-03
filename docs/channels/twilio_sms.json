@@ -1,0 +1,61 @@
+{
+  "kind": "text",
+  "name": "Twilio SMS",
+  "label": "Twilio: text messages",
+  "description": {
+    "url": "https://api.twilio.com/2010-04-01/Accounts/{{ secret.account_sid }}/Messages.json",
+    "method": "POST",
+    "headers": {
+      "Authorization": "Basic {{ (secret.account_sid ~ \":\" ~ secret.auth_token) | b64 }}"
+    },
+    "form": {
+      "To": "{{ to }}",
+      "MessagingServiceSid": "{{ secret.messaging_service_sid }}",
+      "Body": "{{ text }}",
+      "StatusCallback": "{{ inbound }}?token={{ secret.inbound_token }}"
+    },
+    "id_at": "/sid",
+    "error_at": "/message",
+    "temporary": [
+      429,
+      500,
+      502,
+      503
+    ],
+    "price": {
+      "each": "0.0079",
+      "currency": "USD"
+    },
+    "inbound": {
+      "auth": "token",
+      "secret": "inbound_token",
+      "id_at": "/MessageSid",
+      "status_at": "/MessageStatus",
+      "statuses": {
+        "queued": "sent",
+        "sent": "sent",
+        "delivered": "delivered",
+        "read": "delivered",
+        "undelivered": "failed",
+        "failed": "failed"
+      },
+      "error_at": "/ErrorCode",
+      "from_at": "/From",
+      "text_at": "/Body",
+      "reply_id_at": "/MessageSid",
+      "stop": [
+        "STOP",
+        "STOPALL",
+        "UNSUBSCRIBE",
+        "CANCEL",
+        "END",
+        "QUIT"
+      ],
+      "start": [
+        "START",
+        "YES",
+        "UNSTOP"
+      ]
+    }
+  }
+}
