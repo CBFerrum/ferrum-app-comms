@@ -13,6 +13,11 @@ modules:
     order: 40
     items: [Communication, CalendarEvent, EmailTemplate, EmailAccount, EmailGroup, EmailGroupMember, ChatChannel, ChatMessage, ChatStatus, ChatWebhook, Meeting, CalendarTask, HolidayCalendar,
             CommsSettings, HostedMailbox, SharedMailbox, report:email_activity, report:chat_activity]
+  - name: phone
+    label: Phone
+    icon: phone
+    order: 41
+    items: [PhoneCall, PhoneLine, PhoneTrunk]
 
 # What a personal-data request exports and erases for a person (their email): the messages they
 # sent, emptied of their address, name, words and attached files' list.
@@ -23,6 +28,8 @@ personal_data:
   - {entity: EmailGroupMember, match: email, erase: [email, member_name]}
   - {entity: CalendarFeed, match: person, erase: [person]}
   - {entity: CalendarTask, match: owner, erase: [owner, subject, notes]}
+  # The other party of a call, by their number; their call recordings go with it (src/phone_media.rs, after the commit).
+  - {entity: PhoneCall, match: other_number, phone: other_number, erase: [other_number, error]}
 roles:
   - name: Comms User
     description: Sends mail from the records they can read, chats with colleagues and keeps a calendar.
@@ -50,6 +57,10 @@ roles:
       # The shared address book, for mail and contacts apps (CRM's roles edit it).
       - {entity: Contact, read: true}
       - {entity: Address, read: true}
+      # Phone: the lines they are a member of (to call out), the calls of those lines (to answer one ringing) and their own.
+      - {entity: PhoneLine, read: true, via: members.user}
+      - {entity: PhoneCall, read: true, via: line.members.user}
+      - {entity: PhoneCall, read: true, if_owner: true}
   - name: Comms Manager
     description: Email accounts and their credentials, templates, mailing lists and every communication.
     permissions:
@@ -64,6 +75,9 @@ roles:
       - {entity: HostedMailbox, read: true}
       - {entity: SharedMailbox, read: true, write: true, create: true, delete: true}
       - {entity: Company, read: true}
+      - {entity: PhoneTrunk, read: true, write: true, create: true, delete: true}
+      - {entity: PhoneLine, read: true, write: true, create: true, delete: true}
+      - {entity: PhoneCall, read: true, export: true}
   - name: Chat Admin
     description: Moderates team chat through the generic API (every channel and message, private ones included).
     permissions:
@@ -72,3 +86,11 @@ roles:
       - {entity: ChatStatus, read: true, write: true, delete: true}
       - {entity: ChatWebhook, read: true, write: true, create: true, delete: true}
 export_tables: [comms_reminder_log, comms_meeting, comms_mail_route, comms_mail_filing, comms_meeting_denied, comms_meeting_knock]
+# A phone call's end, for other apps (I-8): sent once per call, when its state first becomes one of these four.
+events:
+  - {name: call_finished, label: A phone call ended, entity: PhoneCall,
+     payload: {type: object, required: [call, line, direction, state, recording],
+               properties: {call: {type: string, format: uuid}, line: {type: string, format: uuid}, direction: {type: string, enum: [Inbound, Outbound]},
+                            state: {type: string, enum: [Ended, Missed, Voicemail, Failed]}, recording: {type: boolean}}}}
+# Phone's own tables (S14-14); comms-agent lists the others: the merge keeps both lists in one.
+plain_tables: [comms_phone_number, comms_dialin]

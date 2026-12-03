@@ -52,6 +52,22 @@ operator_settings:
     env: FERRUM_MAIL_HOST
     applies: live
     doc: Optional. The mail server's public host name, shown to people setting up mail programs.
+  - key: meet_redis
+    env: FERRUM_MEET_REDIS
+    applies: live
+    doc: Optional. The Redis (Valkey) LiveKit shares with LiveKit SIP and Egress, host:port, written into LiveKit's file by the service meet with the webhook address phone calls need.
+  - key: sip_enabled
+    env: FERRUM_SIP_ENABLED
+    type: bool
+    default: "false"
+    applies: live
+    doc: true once LiveKit SIP runs beside LiveKit (the service sip renders its file), so workspaces can have phone lines.
+  - key: ingress
+    env: FERRUM_MEET_INGRESS
+    type: bool
+    default: "false"
+    applies: live
+    doc: true once LiveKit Ingress runs beside LiveKit, to play voicemail greetings and recording notices into calls.
 packages: [comms]
 uninstall: ask
 # Comms' own interface (Ferrum docs/plan/apps-ui.md): one interface, four routes.
@@ -112,6 +128,7 @@ contributes:
     - {id: newmail, label: New mail in your inbox (Mail's settings choose which), default: [inapp]}
     - {id: reply, label: Replies to email you sent, default: [inapp]}
     - {id: undelivered, label: Email you sent that could not be delivered, default: [inapp]}
+    - {id: call, label: Calls ringing for you, default: [inapp, push]}
   # Pages anyone with a link opens: a meeting's guest page, and where a guest answers an invitation.
   shell.public:
     - {id: guest, path: meet/guest, title: Meeting}

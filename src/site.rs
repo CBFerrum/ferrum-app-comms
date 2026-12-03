@@ -84,6 +84,7 @@ async fn app(k: &Kernel, ctx: &Ctx, req: &SiteRequest, path: &[&str]) -> Result<
         (_, ["chat", rest @ ..]) => return chat::handle(k, ctx, req, rest).await,
         (_, ["calendar", rest @ ..]) => return calendar::handle(k, ctx, req, rest).await,
         (_, ["meet", rest @ ..]) => return meet::handle(k, ctx, req, rest).await,
+        (_, ["phone", rest @ ..]) => return crate::phone::handle(k, ctx, req, rest).await,
         (_, ["dav", rest @ ..]) => return dav::handle(k, ctx, req, rest).await,
         ("GET", ["domain"]) => ok(dns::health(k, ctx).await?),
         ("GET", ["domain", "mailboxes"]) => ok(hosted::usage(k, ctx).await?),

@@ -26,12 +26,15 @@ mod mailadmin;
 pub(crate) mod meet;
 pub mod meetings;
 pub mod outbound;
+mod phone;
+mod phone_media;
 pub mod preview;
 mod proposals;
 pub mod recur;
 mod reports;
 mod rooms;
 pub mod routes;
+mod sip;
 mod site;
 pub mod subscribe;
 mod tasks;
@@ -86,6 +89,13 @@ pub fn register(hooks: &mut HookRegistry) {
     hooks.add_job_handler(Arc::new(preview::LinkPreviews { stand_in: false }));
     hooks.add_job_handler(Arc::new(hosts::MeetCommand));
     hooks.add_personal_held(Arc::new(meetings::Attendance));
+    // Phone lines (S15): their records, LiveKit's installation-wide callback, and the jobs that talk to the phone server.
+    hooks.register("PhoneTrunk", Arc::new(phone::TrunkHook)).register("PhoneLine", Arc::new(phone::LineHook)).register("PhoneCall", Arc::new(phone::CallHook));
+    hooks.add_callback("comms", "livekit", Arc::new(phone::LiveKit));
+    hooks.add_job_handler(Arc::new(sip::Sync));
+    hooks.add_job_handler(Arc::new(phone::Unanswered));
+    hooks.add_job_handler(Arc::new(phone::Dial));
+    hooks.add_companion("sip", Arc::new(sip::Service));
     // The programs beside the server whose files Comms renders as they start (`ferrum task render service:<name>`).
     hooks.add_companion("meet", Arc::new(meet::Service));
     hooks.add_companion("mail", Arc::new(hosted::Service));
@@ -246,10 +256,13 @@ mod tests {
                 ("FERRUM_MAIL_URL", "live", None),
                 ("FERRUM_MAIL_ADMIN", "live", None),
                 ("FERRUM_MAIL_HOST", "live", None),
+                ("FERRUM_MEET_REDIS", "live", None),
+                ("FERRUM_SIP_ENABLED", "live", None),
+                ("FERRUM_MEET_INGRESS", "live", None),
             ]
         );
         let defaults: Vec<_> = m.operator_settings.iter().filter(|s| !s.default.is_empty()).map(|s| (s.key.as_str(), s.default.as_str())).collect();
-        assert_eq!(defaults, [("meet_recordings", "false"), ("meet_external_ip", "true")]);
+        assert_eq!(defaults, [("meet_recordings", "false"), ("meet_external_ip", "true"), ("sip_enabled", "false"), ("ingress", "false")]);
         assert_eq!(super::keys::host("wss://Meet.Example.com:7880/rtc").as_deref(), Some("meet.example.com"));
         assert_eq!(super::keys::host("http://admin@[::1]:8080").as_deref(), Some("::1"));
     }
