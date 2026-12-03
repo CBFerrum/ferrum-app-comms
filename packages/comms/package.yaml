@@ -11,7 +11,7 @@ modules:
     label: Communication
     icon: mail
     order: 40
-    items: [Communication, CalendarEvent, EmailTemplate, EmailAccount, EmailGroup, EmailGroupMember, ChatChannel, ChatMessage, ChatStatus, ChatWebhook, Meeting, CalendarTask, HolidayCalendar, RecordMeeting,
+    items: [Communication, CalendarEvent, EmailTemplate, EmailAccount, EmailGroup, EmailGroupMember, ChatChannel, ChatMessage, ChatStatus, ChatWebhook, Meeting, CalendarTask, HolidayCalendar, RecordMeeting, InboundRoute,
             CommsSettings, HostedMailbox, SharedMailbox, report:email_activity, report:chat_activity]
 
 # What a personal-data request exports and erases for a person (their email): the messages they
@@ -56,6 +56,7 @@ roles:
     permissions:
       - {entity: Meeting, read: true}
       - {entity: RecordMeeting, read: true, write: true, create: true}
+      - {entity: InboundRoute, read: true, write: true, create: true, delete: true}
       - {entity: HolidayCalendar, read: true, write: true, create: true, delete: true, export: true, import: true}
       - {entity: Communication, read: true, write: true, create: true, delete: true, export: true}
       - {entity: EmailAccount, read: true, write: true, create: true, delete: true}
@@ -73,10 +74,10 @@ roles:
       - {entity: ChatMessage, read: true, write: true, create: true, delete: true, export: true}
       - {entity: ChatStatus, read: true, write: true, delete: true}
       - {entity: ChatWebhook, read: true, write: true, create: true, delete: true}
-export_tables: [comms_reminder_log, comms_meeting, comms_mail_route, comms_mail_filing, comms_meeting_denied, comms_meeting_knock]
+export_tables: [comms_reminder_log, comms_meeting, comms_mail_filing, comms_meeting_denied, comms_meeting_knock]
 # Every table the package's SQL creates, for what an agent's call of an operation is (AG-4): none holds money.
 plain_tables: [comms_reminder_log, comms_meeting, comms_attendance, comms_transcript, comms_recording, comms_dav_name, comms_calendar_hours,
-               comms_event_proposal, comms_mail_cursor, comms_mail_notice, comms_mail_sync, comms_mail_sender, comms_mail_route, comms_mail_filing,
+               comms_event_proposal, comms_mail_cursor, comms_mail_notice, comms_mail_sync, comms_mail_sender, comms_mail_filing,
                comms_meeting_denied, comms_meeting_knock, comms_mail_settled]
 # What another app may wait for: an outgoing mail reached its end (no address, no subject in it).
 events:
@@ -85,3 +86,5 @@ events:
                properties: {communication: {type: string, format: uuid}, status: {type: string, enum: [Sent, Failed, Withheld]},
                             message_id: {type: [string, "null"]}, error: {type: [string, "null"]},
                             reference_entity: {type: [string, "null"]}, reference_id: {type: [string, "null"]}}}}
+  - {name: message_routed, label: A message became a record through an inbound route, entity: InboundRoute,
+     payload: {type: object, properties: {route: {type: string}, entity: {type: string}, record: {type: string}, channel: {type: string}}}}

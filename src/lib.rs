@@ -29,6 +29,7 @@ pub mod outbound;
 pub mod preview;
 mod proposals;
 pub mod recur;
+mod replies;
 mod reports;
 mod rooms;
 pub mod routes;
@@ -71,6 +72,7 @@ pub fn register(hooks: &mut HookRegistry) {
         .register("ChatStatus", Arc::new(chat::StatusHook))
         .register("ChatWebhook", Arc::new(chat::WebhookHook))
         .register("Meeting", Arc::new(hosts::MeetingHook))
+        .register("InboundRoute", Arc::new(routes::InboundRouteHook))
         .register("RecordMeeting", Arc::new(meetings::RecordMeetingHook))
         .register("CalendarEvent", Arc::new(calendar::EventHook))
         .register("CalendarTask", Arc::new(tasks::TaskHook))
@@ -81,6 +83,7 @@ pub fn register(hooks: &mut HookRegistry) {
         .register("EmailGroup", Arc::new(groups::EmailGroupHook))
         .register("EmailGroupMember", Arc::new(groups::GroupMemberHook))
         .add_event_sink(Arc::new(mail::MailSink))
+        .add_event_sink(Arc::new(replies::RepliesSink))
         .add_site("comms", site);
     hooks.add_personal_held(Arc::new(meet::Transcripts));
     hooks.add_personal_held(Arc::new(chat::Reactions));
@@ -112,6 +115,7 @@ pub async fn maintenance_with(k: &Kernel, tenant: Uuid, mailboxes: &dyn MailboxC
     let steps = [
         ("new mail", arrivals::run(k, tenant, ARRIVALS_BUDGET).await),
         ("mail retries", mail::retry_due(k, tenant, RETRY_BUDGET).await),
+        ("inbound routes", routes::adopt(k, tenant).await),
         ("mail polling", inbound::poll_due(k, tenant, mailboxes, POLL_BUDGET).await),
         ("reminders", calendar::fire_reminders(k, tenant).await),
         ("task reminders", tasks::fire_task_reminders(k, tenant).await),

@@ -37,6 +37,8 @@ mod mail_out;
 mod meet_rooms;
 #[path = "comms_it/record_meetings.rs"]
 mod record_meetings;
+#[path = "comms_it/routes.rs"]
+mod routes_it;
 #[path = "comms_it/spam.rs"]
 mod spam;
 #[path = "comms_it/tasks.rs"]
@@ -359,6 +361,7 @@ fn catalog() -> Catalog {
     let mut packages = ferrum_domain::packages().expect("platform packages");
     packages.extend(ferrum_app_erp::packages().expect("ERP's packages"));
     packages.extend(ferrum_app_comms::packages().expect("app packages"));
+    packages.extend(routes_it::package());
     Catalog::from_packages(packages).expect("catalog")
 }
 
@@ -377,6 +380,7 @@ async fn fresh_kernel(mailer: TestMailer) -> (Arc<Kernel>, ferrum_kernel::vault:
     let mut hooks = HookRegistry::default();
     // As the server registers it: as itself, so that it takes its own vault handle, and owning its packages, so that the
     // secret fields they declare are its own. The test keeps the handle too, to read what Comms keeps.
+    hooks.register("RouteNote", Arc::new(routes_it::NoteHook));
     let mut comms = None;
     hooks.app("comms", &[], |h| {
         ferrum_app_comms::register(h);
@@ -546,7 +550,7 @@ async fn scenario() {
             admin_password: PASSWORD.into(),
             admin_name: None,
             // Customers (and the Sales roles) are ERP's now: selling brings them, with what it needs.
-            packages: vec!["core".into(), "selling".into(), "comms".into()],
+            packages: vec!["core".into(), "selling".into(), "comms".into(), "routetest".into()],
             settings: None,
         })
         .await
@@ -1701,6 +1705,7 @@ BEGIN:VEVENT\r\nUID:ext-2@example.com\r\nSUMMARY:Holiday\r\nDTSTART;VALUE=DATE:2
     let names: Vec<&str> = heard.as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap()).collect();
     assert_eq!(names, ["Alice Rao"], "the meeting keeps the others' words");
     app_inbound(&t, &admin, &users, &smtp).await;
+    routes_it::inbound_routes(&t, &admin, &users).await;
     mail_sockets(&t, mgr, &smtp, port).await;
     mail_out::mail_out(&t, &users, &smtp).await;
     tasks::calendar_tasks(&t, &admin, &users).await;
@@ -3922,39 +3927,13 @@ async fn hosted_mail(t: &T, admin: &Ctx, users: &HashMap<String, Ctx>, imap: &Fa
     assert!(shared_account(bob).await.is_some());
 }
 
-/// An app that takes mail sent to an address it registered (the fixture stands in for Helpdesk).
-struct Fixture {
-    taken: Mutex<Vec<ferrum_app_comms::routes::Received>>,
-    fail: std::sync::atomic::AtomicBool,
-}
-
-#[async_trait]
-impl ferrum_app_comms::routes::Handler for Fixture {
-    async fn receive(&self, _k: &Kernel, ctx: &Ctx, tx: &mut ferrum_kernel::Tx, mail: &ferrum_app_comms::routes::Received) -> ferrum_kernel::Result<()> {
-        // A write of its own: it stands only when the handler succeeds.
-        sqlx::query("insert into comms_mail_notice (tenant_id, id, user_id, account_id) values ($1, $2, $3, 'fixture')")
-            .bind(ctx.tenant)
-            .bind(Uuid::now_v7())
-            .bind(Uuid::nil())
-            .execute(&mut **tx)
-            .await?;
-        if self.fail.load(std::sync::atomic::Ordering::SeqCst) {
-            return Err(Error::invalid("the fixture refuses this one"));
-        }
-        self.taken.lock().unwrap().push(mail.clone());
-        Ok(())
-    }
-}
-
-/// Apps taking inbound mail: registering, routing with the headers, threading, noise markers, a failing
-/// handler, and an app sending with Reply-To and threading headers.
+/// Mail that arrives: the headers kept with it, threading, noise markers, and an app sending with Reply-To and threading headers.
+/// (What routes do with it is tests/comms_it/routes.rs.)
 async fn app_inbound(t: &T, admin: &Ctx, users: &HashMap<String, Ctx>, smtp: &Smtp) {
-    use ferrum_app_comms::{outbound, routes};
+    use ferrum_app_comms::outbound;
     let (k, tenant) = (&t.k, t.tenant);
     let mgr = &users["mgr"];
     let sys = Ctx::system(tenant, k.registry.schema(tenant).await.unwrap());
-    let fixture = Arc::new(Fixture { taken: Mutex::default(), fail: Default::default() });
-    routes::add_handler("fixture", fixture.clone());
     let support =
         k.insert(mgr, "EmailAccount", obj(json!({"account_name": "Support", "email_address": "support@acme.test", "enable_outgoing": false}))).await.unwrap();
     let support_id = uid(&Value::Object(support));
@@ -3967,36 +3946,8 @@ async fn app_inbound(t: &T, admin: &Ctx, users: &HashMap<String, Ctx>, smtp: &Sm
             serde_json::from_slice::<Value>(&r.body).unwrap()
         }
     };
-    let register = |app: &'static str, address: &'static str, keep: bool| async move {
-        let mut tx = k.db.tenant_tx(tenant).await.unwrap();
-        let r = routes::register(k, &mut tx, tenant, &routes::Registration { app, address, keep_in_mailbox: keep }).await;
-        match &r {
-            Ok(_) => tx.commit().await.unwrap(),
-            Err(_) => tx.rollback().await.unwrap(),
-        }
-        r
-    };
 
-    // ───────────── registering: one app per address, never a person's, only on the workspace's domains ─────────────
-    register("fixture", "support@acme.test", true).await.expect("an address on the support account's domain");
-    register("fixture", "ticket-*@acme.test", false).await.expect("a pattern, which keeps the mail out of people's lists");
-    register("fixture", "support@acme.test", true).await.expect("the same app again changes nothing");
-    for (app, address) in [("other", "support@acme.test"), ("other", "sup*@acme.test"), ("other", "ticket-9@acme.test"), ("other", "*-1@acme.test")] {
-        assert!(matches!(register(app, address, true).await, Err(Error::Conflict(_))), "{address} is the fixture's");
-    }
-    for address in ["help@elsewhere.test", "a+b@acme.test", "two*stars*@acme.test", "no-at-sign"] {
-        assert!(matches!(register("other", address, true).await, Err(Error::Invalid(_))), "{address}");
-    }
-    k.insert(&sys, "HostedMailbox", obj(json!({"email": "ann@acme.test", "user_id": users["alice"].user.to_string(), "account_id": "a1", "status": "Active"})))
-        .await
-        .unwrap();
-    assert!(matches!(register("other", "ann@acme.test", true).await, Err(Error::Conflict(_))), "a person's mailbox is theirs");
-    assert!(matches!(register("other", "an*@acme.test", true).await, Err(Error::Conflict(_))), "and so is a pattern that would take it");
-    let mut tx = k.db.tenant_tx(tenant).await.unwrap();
-    assert_eq!(routes::registered(&mut tx, tenant, Some("fixture")).await.unwrap().len(), 2);
-    tx.commit().await.unwrap();
-
-    // ───────────── a message to the registered address reaches the handler once, with its headers ─────────────
+    // ───────────── a message is stored with the headers apps need ─────────────
     let first = "From: \"Cu Stomer\" <cu@cust.test>\r\nTo: Support <support+k3j9x2@acme.test>\r\nCc: boss@cust.test\r\nReply-To: \"Cust Billing\" <billing@cust.test>\r\n\
         Subject: Printer on fire\r\nMessage-ID: <m1@cust.test>\r\nDelivered-To: support@acme.test\r\nReturn-Path: <cu@cust.test>\r\n\
         Authentication-Results: mx.acme.test;\r\n\tdkim=pass header.d=cust.test header.s=s1;\r\n\tdmarc=pass header.from=cust.test\r\n\
@@ -4004,10 +3955,8 @@ async fn app_inbound(t: &T, admin: &Ctx, users: &HashMap<String, Ctx>, smtp: &Sm
     let r = post(first).await;
     assert_eq!(r["status"], json!("created"));
     let comm = uid(&r);
-    assert_eq!(fixture.taken.lock().unwrap().len(), 1);
-    let got = fixture.taken.lock().unwrap()[0].clone();
-    assert_eq!((got.communication, got.from.as_str(), got.token.as_deref(), got.address.as_str()), (comm, "cu@cust.test", Some("k3j9x2"), "support@acme.test"));
-    assert_eq!(got.recipient, "support+k3j9x2@acme.test");
+    let stored = t.comm(comm).await;
+    let headers = stored["headers"].as_object().expect("the headers kept").clone();
     for (name, wanted) in [
         ("message-id", "m1@cust.test"),
         ("reply-to", "billing@cust.test"),
@@ -4017,21 +3966,13 @@ async fn app_inbound(t: &T, admin: &Ctx, users: &HashMap<String, Ctx>, smtp: &Sm
         ("return-path", "cu@cust.test"),
         ("x-ferrum-auth", "verified"),
     ] {
-        assert!(got.headers.get(name).is_some_and(|v| v.contains(wanted)), "{name}: {:?}", got.headers);
+        assert!(headers.get(name).and_then(Value::as_str).is_some_and(|v| v.contains(wanted)), "{name}: {headers:?}");
     }
-    assert!(!got.headers.contains_key("x-ferrum-helpdesk"), "an app's marker the sender wrote is not Mail's word: {:?}", got.headers);
-    assert!(got.headers["authentication-results"].contains("dkim=pass"), "kept on one line: {:?}", got.headers["authentication-results"]);
-    assert!(got.headers.values().all(|v| !v.contains(['\r', '\n', '\t'])), "no line breaks in any value");
-    let stored = t.comm(comm).await;
-    assert_eq!(stored["headers"]["x-ferrum-auth"], json!("verified"));
-    assert_eq!(
-        (stored["routed_to"].clone(), stored["hidden_from_inbox"].clone(), stored["route_error"].clone()),
-        (json!("fixture"), json!(false), Value::Null)
-    );
-    assert_eq!(t.scalar::<i64>("select count(*) from comms_mail_notice where tenant_id = $1 and account_id = 'fixture' and $2::uuid is null", None).await, 1);
-    // The same mail again is the same message: not handed over twice.
+    assert!(!headers.contains_key("x-ferrum-helpdesk"), "an app's marker the sender wrote is not Mail's word: {headers:?}");
+    assert!(headers["authentication-results"].as_str().unwrap().contains("dkim=pass"), "kept on one line: {:?}", headers["authentication-results"]);
+    assert!(headers.values().all(|v| !v.as_str().unwrap_or_default().contains(['\r', '\n', '\t'])), "no line breaks in any value");
+    // The same mail again is the same message.
     assert_eq!(post(first).await["status"], json!("duplicate"));
-    assert_eq!(fixture.taken.lock().unwrap().len(), 1);
     // The headers are listed with the detail, not with the list; people who see the message see them.
     let detail = t.ok(mgr, "GET", &format!("/communications/{comm}"), &[], Value::Null).await;
     assert_eq!(detail["headers"]["message-id"], json!("m1@cust.test"));
@@ -4048,18 +3989,12 @@ async fn app_inbound(t: &T, admin: &Ctx, users: &HashMap<String, Ctx>, smtp: &Sm
     let kept = t.comm(uid(&post(claimed).await)).await["headers"].clone();
     assert_eq!((kept["x-ferrum-auth"].clone(), kept.get("x-ferrum-helpdesk")), (json!("unverified"), None), "{kept}");
 
-    // ───────────── a reply with In-Reply-To is delivered with the same thread ─────────────
+    // ───────────── a reply with In-Reply-To is stored in the same thread ─────────────
     let reply = "From: cu@cust.test\r\nTo: support+k3j9x2@acme.test\r\nSubject: Re: Printer on fire\r\nMessage-ID: <m2@cust.test>\r\nIn-Reply-To: <m1@cust.test>\r\n\
         References: <m1@cust.test>\r\n\r\nStill smoking.\r\n";
     let reply_id = uid(&post(reply).await);
-    let n = fixture.taken.lock().unwrap().len();
-    let got = fixture.taken.lock().unwrap()[n - 1].clone();
-    assert_eq!(
-        (got.in_reply_to.clone(), got.references.clone(), got.token.as_deref()),
-        (vec!["m1@cust.test".to_string()], vec!["m1@cust.test".to_string()], Some("k3j9x2"))
-    );
-    assert_eq!(got.headers["in-reply-to"], "m1@cust.test");
     let (a, b) = (t.comm(comm).await, t.comm(reply_id).await);
+    assert_eq!((b["headers"]["in-reply-to"].clone(), b["headers"]["references"].clone()), (json!("m1@cust.test"), json!("m1@cust.test")));
     assert_eq!(b["thread_key"], a["thread_key"], "one thread");
     assert_eq!(b["thread_key"], json!("m1@cust.test"));
 
@@ -4085,62 +4020,11 @@ async fn app_inbound(t: &T, admin: &Ctx, users: &HashMap<String, Ctx>, smtp: &Sm
         (list, vec![("list-id", "digest.lists.test"), ("list-unsubscribe", "mailto:leave@lists.test"), ("precedence", "list")]),
     ] {
         let id = uid(&post(raw).await);
-        let n = fixture.taken.lock().unwrap().len();
-        let got = fixture.taken.lock().unwrap()[n - 1].clone();
-        assert_eq!(got.communication, id);
+        let kept = t.comm(id).await["headers"].clone();
         for (name, wanted) in marks {
-            assert!(got.headers.get(name).is_some_and(|v| v.contains(wanted)), "{name} in {:?}", got.headers);
+            assert!(kept[name].as_str().is_some_and(|v| v.contains(wanted)), "{name} in {kept}");
         }
     }
-
-    // ───────────── to a pattern, and by Bcc; an app takes a message once however many of its addresses it names ─────────────
-    let before = fixture.taken.lock().unwrap().len();
-    let twice = "From: cu@cust.test\r\nTo: support@acme.test, ticket-0042-x7@acme.test\r\nSubject: both\r\nMessage-ID: <both@cust.test>\r\n\r\nhi\r\n";
-    let both = uid(&post(twice).await);
-    assert_eq!(fixture.taken.lock().unwrap().len(), before + 1, "once");
-    let bcc = "From: cu@cust.test\r\nTo: someone@cust.test\r\nDelivered-To: ticket-77@acme.test\r\nSubject: bcc\r\nMessage-ID: <bcc@cust.test>\r\n\r\nhi\r\n";
-    let bcc_id = uid(&post(bcc).await);
-    let got = fixture.taken.lock().unwrap().last().unwrap().clone();
-    assert_eq!(
-        (got.communication, got.address.as_str(), got.token.as_deref()),
-        (bcc_id, "ticket-*@acme.test", Some("77")),
-        "found by the recipient it was delivered to"
-    );
-    // A registration that does not keep the mail leaves it out of what people list; the other is kept.
-    assert_eq!(t.comm(bcc_id).await["hidden_from_inbox"], json!(true));
-    assert_eq!(t.comm(both).await["hidden_from_inbox"], json!(false), "one of its apps keeps it");
-    let listed = t.ok(mgr, "GET", "/communications", &[("direction", "Received")], Value::Null).await.to_string();
-    assert!(!listed.contains(&bcc_id.to_string()) && listed.contains(&comm.to_string()));
-    // Mail for no registration is stored as before, and handed to nobody.
-    let before = fixture.taken.lock().unwrap().len();
-    let other = uid(&post("From: cu@cust.test\r\nTo: elsewhere@acme.test\r\nSubject: x\r\nMessage-ID: <other@cust.test>\r\n\r\nhi\r\n").await);
-    let other_row = t.comm(other).await;
-    assert_eq!((fixture.taken.lock().unwrap().len(), other_row["routed_to"].clone()), (before, Value::Null));
-
-    // ───────────── a handler that fails leaves the mail delivered, logged, and its own writes undone ─────────────
-    let writes = t.scalar::<i64>("select count(*) from comms_mail_notice where tenant_id = $1 and account_id = 'fixture' and $2::uuid is null", None).await;
-    fixture.fail.store(true, std::sync::atomic::Ordering::SeqCst);
-    let failing = uid(&post("From: cu@cust.test\r\nTo: support@acme.test\r\nSubject: fails\r\nMessage-ID: <fail@cust.test>\r\n\r\nhi\r\n").await);
-    fixture.fail.store(false, std::sync::atomic::Ordering::SeqCst);
-    let c = t.comm(failing).await;
-    assert_eq!(
-        (c["status"].clone(), c["direction"].clone(), c["routed_to"].clone(), c["hidden_from_inbox"].clone()),
-        (json!("Received"), json!("Received"), Value::Null, json!(false))
-    );
-    assert!(c["route_error"].as_str().unwrap().contains("fixture: the fixture refuses this one"), "{}", c["route_error"]);
-    assert_eq!(
-        t.scalar::<i64>("select count(*) from comms_mail_notice where tenant_id = $1 and account_id = 'fixture' and $2::uuid is null", None).await,
-        writes,
-        "its write was undone"
-    );
-    // An app that is not there (uninstalled) is the same.
-    register("gone", "old-*@acme.test", true).await.unwrap();
-    let c = t.comm(uid(&post("From: cu@cust.test\r\nTo: old-1@acme.test\r\nSubject: x\r\nMessage-ID: <gone@cust.test>\r\n\r\nhi\r\n").await)).await;
-    assert!(c["route_error"].as_str().unwrap().contains("gone"), "{}", c["route_error"]);
-    // After a failure the next message is taken as before.
-    let n = fixture.taken.lock().unwrap().len();
-    post("From: cu@cust.test\r\nTo: support@acme.test\r\nSubject: ok\r\nMessage-ID: <ok@cust.test>\r\n\r\nhi\r\n").await;
-    assert_eq!(fixture.taken.lock().unwrap().len(), n + 1);
 
     // ───────────── an app sends with Reply-To and threading headers, and gets the Message-ID back ─────────────
     let record = Uuid::new_v4();

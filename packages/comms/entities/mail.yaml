@@ -90,8 +90,8 @@
     - {name: poll_interval_minutes, type: int, default: 5, min: 1, max: 1440}
     - {name: signature, type: text, description: HTML appended to mail sent from this account}
     - {name: trust_spam_mark, type: check, label: Trust the Provider's Spam Mark, description: "Mail the provider marked as spam (X-Spam-Flag: YES, or X-Spam-Status starting with Yes) is kept as spam here"}
-    - {name: append_to, type: data, label: Create Records Of, description: "Entity a new inbound thread creates, e.g. Lead or Ticket (replies attach to the original record)"}
-    - {name: append_to_mapping, type: json, label: Field Mapping, description: "Target field → source (subject, sender, sender_name, content, text_content, received_at, account); empty = guess from field names"}
+    - {name: append_to, type: data, label: Create Records Of, hidden: true, description: "Moved to Inbound Routes: what is set here becomes an Inbound Route of this address at the next upkeep"}
+    - {name: append_to_mapping, type: json, label: Field Mapping, hidden: true, description: "Moved to Inbound Routes"}
     - {name: inbound_token, type: secret, label: Inbound Webhook, read_only: true, description: "Set by the New Inbound Webhook URL action"}
     - {name: last_uid, type: int, label: Last UID, read_only: true, no_copy: true}
     - {name: uid_validity, type: int, label: UID Validity, read_only: true, no_copy: true}
@@ -253,3 +253,27 @@
     - {name: unsubscribed, type: check, in_list: true, in_filter: true}
   unique: [[email_group, email]]
   list: {columns: [email, member_name, email_group, unsubscribed], sort: email asc}
+
+- name: InboundRoute
+  label: Inbound Route
+  label_plural: Inbound Routes
+  kind: master
+  agent: {money: false, decides: true, sends: false}
+  module: communication
+  title_field: address
+  search_fields: [target_entity]
+  description: "Turns a message into a record through the operation of the app that owns that record: an email sent to an address on the workspace's mail domains, or a text or chat message that answers nothing the workspace sent. Made by administrators and Comms Managers (it runs with their rights as they are when a message arrives), or by an app for an address of its own (it runs as the system)."
+  fields:
+    - {name: channel, type: select, options: [Email, Text, Chat], default: Email, required: true, in_list: true, in_filter: true}
+    - {name: address, type: data, max_length: 320, unique: true, in_list: true, description: "Email: local@domain on one of the workspace's mail domains, at most one * (support@acme.com also takes support+anything@acme.com). Text and Chat: empty"}
+    - {name: target_entity, type: data, required: true, max_length: 80, in_list: true, in_filter: true, label: Makes, description: "Ticket, Incident, Task"}
+    - {name: operation, type: data, required: true, default: create, max_length: 80, description: "create, or an action of that entity that takes a message (its parameters named from and text, below)"}
+    - {name: record, type: data, max_length: 36, in_filter: true, description: "For an action: the id of the record it runs on (a support address)"}
+    - {name: mapping, type: json, description: "For create: field → source (subject, sender, sender_name, content, text_content, received_at, recipient, token, account, channel) or =a fixed value; empty: the usual field names"}
+    - {name: verified_only, type: check, description: "Email: only mail whose sender Mail could verify (DMARC or DKIM for its domain) makes a record"}
+    - {name: keep_in_mailbox, type: check, default: true, description: "Email: the message also stays in the mailbox it was sent to"}
+    - {name: enabled, type: check, default: true, in_list: true}
+    - {name: run_as, type: data, max_length: 36, read_only: true, label: Runs As}
+    - {name: managed, type: check, read_only: true, in_filter: true, description: "An app's, for an address of its own: changed by that app"}
+    - {name: last_error, type: text, read_only: true, no_copy: true}
+  list: {columns: [channel, address, target_entity, enabled], sort: address asc}

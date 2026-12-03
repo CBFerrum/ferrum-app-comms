@@ -7,7 +7,7 @@ use crate::account::{self, Account, Security, Server};
 use crate::util;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use ferrum_kernel::{Ctx, Doc, Error, Kernel, Result, notify};
+use ferrum_kernel::{Ctx, Error, Kernel, Result, notify};
 use futures::StreamExt;
 use mail_parser::{Address, HeaderValue, MessageParser, MimeHeaders};
 use serde_json::{Value, json};
@@ -250,65 +250,6 @@ pub enum Ingested {
     Duplicate(Uuid),
 }
 
-/// The value of an "append to" source.
-fn source_value(source: &str, mail: &ParsedMail, account: &Account, text: &str) -> Value {
-    match source {
-        "subject" => json!(if mail.subject.is_empty() { "(no subject)" } else { mail.subject.as_str() }),
-        "sender" => json!(mail.from.as_ref().map(|f| f.1.clone())),
-        "sender_name" => json!(mail.from.as_ref().map(|f| f.0.clone().unwrap_or_else(|| f.1.clone()))),
-        "content" => json!(mail.html.clone().unwrap_or_else(|| text.to_string())),
-        "text_content" => json!(text),
-        "received_at" => json!(util::ts(mail.date.unwrap_or_else(util::now))),
-        "account" => json!(account.name),
-        _ => Value::Null,
-    }
-}
-
-/// Without an explicit mapping, fill the usual field names.
-const DEFAULT_MAPPING: &[(&[&str], &str)] = &[
-    (&["subject", "title"], "subject"),
-    (&["raised_by", "email", "email_id", "email_address", "contact_email", "customer_email"], "sender"),
-    (&["lead_name", "contact_name", "customer_name", "full_name", "first_name", "person_name"], "sender_name"),
-    (&["description", "details", "content", "message", "notes"], "text_content"),
-];
-
-/// Creates the "append to" record for a new thread; returns its id.
-async fn create_record(k: &Kernel, ctx: &Ctx, tx: &mut ferrum_kernel::Tx, account: &Account, mail: &ParsedMail, text: &str) -> Result<(String, Uuid)> {
-    let entity = account.append_to.clone().unwrap_or_default();
-    let ent = k.entity(ctx, &entity)?;
-    let mut doc = Doc::new();
-    match &account.mapping {
-        Some(m) => {
-            for (field, source) in m {
-                doc.insert(field.clone(), source_value(source.as_str().unwrap_or_default(), mail, account, text));
-            }
-        }
-        None => {
-            for (fields, source) in DEFAULT_MAPPING {
-                if let Some(f) = fields.iter().find(|f| ent.field(f).is_some()) {
-                    doc.insert(f.to_string(), source_value(source, mail, account, text));
-                }
-            }
-        }
-    }
-    if let (Some(c), Some(f)) = (account.company, ent.field("company"))
-        && f.to.as_deref() == Some("Company")
-        && !doc.contains_key("company")
-    {
-        doc.insert("company".into(), json!(c));
-    }
-    // Keep values inside each field's limits so a long subject never loses the mail.
-    for (k, v) in doc.iter_mut() {
-        if let (Some(f), Value::String(t)) = (ent.field(k), &*v) {
-            let long = matches!(f.ftype, ferrum_meta::FieldType::Text | ferrum_meta::FieldType::Markdown | ferrum_meta::FieldType::Code);
-            let max = f.max_length.map(|m| m as usize).unwrap_or(if long { MAX_BODY_CHARS } else { 1000 });
-            *v = json!(util::cut(t, max));
-        }
-    }
-    let created = k.insert_tx(ctx, tx, &entity, doc).await?;
-    Ok((entity, util::doc_id(&created)?))
-}
-
 /// Stores one received message (deduplicated by Message-ID), threaded onto the record of the
 /// message it answers; a new thread creates the account's "append to" record.
 pub async fn ingest(k: &Kernel, tenant: Uuid, account: &Account, raw: &[u8], truncated: bool) -> Result<Ingested> {
@@ -354,6 +295,13 @@ async fn store(k: &Kernel, ctx: &Ctx, raw: &[u8], truncated: bool, account: Opti
     }
     // Stored attachments belong to the message: unless it is created, they leave storage again.
     let stored: Vec<Uuid> = attachments.iter().filter_map(|a| a.get("id")?.as_str()?.parse().ok()).collect();
+    // What an account kept in its old form becomes a route; then the routes mail through an account may take.
+    let runs = if account.is_some() && record.is_none() {
+        crate::routes::adopt(k, tenant).await?;
+        crate::routes::load(k, tenant, "Email").await?
+    } else {
+        vec![]
+    };
     let outcome: Result<Ingested> = async {
         let mut tx = k.db.tenant_tx(tenant).await?;
         let mut parents: Vec<String> = mail.in_reply_to.clone();
@@ -388,23 +336,6 @@ async fn store(k: &Kernel, ctx: &Ctx, raw: &[u8], truncated: bool, account: Opti
             }
             None => false,
         };
-        // Apps that registered an address this message is for take it (after it is stored); then no record is made of it here.
-        let taken = if account.is_some() && record.is_none() && !spam { crate::routes::matching(&mut tx, tenant, &mail).await? } else { vec![] };
-        if parent.is_none()
-            && !spam
-            && let Some(account) = account.filter(|a| a.append_to.is_some())
-            && !mail.automatic
-            && taken.is_empty()
-        {
-            sqlx::query("savepoint append_to").execute(&mut *tx).await?;
-            match create_record(k, ctx, &mut tx, account, &mail, &text).await {
-                Ok((e, r)) => reference = Some((e, r.to_string())),
-                Err(err) => {
-                    sqlx::query("rollback to savepoint append_to").execute(&mut *tx).await?;
-                    tracing::warn!(%tenant, account = %account.name, "inbound mail could not create a {}: {err}", account.append_to.as_deref().unwrap_or_default());
-                }
-            }
-        }
         let comm = Uuid::now_v7();
         let (html, text) = if truncated {
             let note = format!("(This message was larger than {} MB; only its headers were imported.)", MAX_MESSAGE / 1024 / 1024);
@@ -457,9 +388,13 @@ async fn store(k: &Kernel, ctx: &Ctx, raw: &[u8], truncated: bool, account: Opti
             }
             Err(e) => return Err(e),
         }
-        if !taken.is_empty() {
+        // The routes this message is addressed to turn it into records through their apps' own operations (after it is
+        // stored); spam reaches none. A thread's earlier record stays where the message is filed.
+        if !runs.is_empty() && !spam {
             let threaded = reference.as_ref().and_then(|(e, r)| Some((e.clone(), r.parse::<Uuid>().ok()?)));
-            crate::routes::deliver(k, ctx, &mut tx, comm, &mail, &text, &attachments, threaded, &taken).await?;
+            let sources =
+                crate::routes::mail_sources(comm, &mail, &text, &attachments, account.map(|a| a.name.as_str()).unwrap_or_default(), threaded.as_ref());
+            crate::routes::take(k, &mut tx, tenant, &runs, comm, &mail, &sources, threaded.as_ref(), parent.is_none()).await?;
         }
         if let Some((_, _, _, Some(user))) = &parent
             && !sent
