@@ -74,7 +74,14 @@ fn a_connected_mailbox_is_its_owners_alone() {
         tx.commit().await.unwrap();
         assert!(w.k.get(&w.ann, "Communication", comm, false).await.is_ok(), "Ann reads her mail");
         refused(w.k.get(&bob, "Communication", comm, false).await, "not found", "");
-        // Bob cannot make a mailbox read by someone else's sign-in either: his is his own.
+        // Bob cannot make a mailbox read by someone else's sign-in either: Ann's is the only one there, so he is refused
+        // until he signs in himself; then his is his own.
+        refused(
+            w.k.insert(&bob, "EmailAccount", obj(json!({"account_name": "Bob's", "email_address": "bob@gmail.example", "connection": "comms_google"}))).await,
+            "invalid",
+            "sign in to that provider yourself first",
+        );
+        w.sign_in(&bob).await;
         let his = uid(&w
             .k
             .insert(&bob, "EmailAccount", obj(json!({"account_name": "Bob's", "email_address": "bob@gmail.example", "connection": "comms_google"})))
@@ -170,5 +177,37 @@ fn a_lapsed_sign_in_stops_polling_and_says_so() {
         assert_eq!(w.provider.count("GET", "/gmail/"), reads, "nothing is read");
         let said: String = w.scalar("select last_poll_error from e_email_account where tenant_id = $1 and id = $2", account).await;
         assert!(said.contains("reconnect"), "{said}");
+    });
+}
+
+/// A member connects their own mailbox only through a provider description an administrator switched on, and its
+/// servers are the description's: one of their own (a host, a port, a login) is refused even with their sign-in named.
+#[test]
+fn a_member_never_gives_a_mailbox_servers_of_their_own() {
+    run(async {
+        let w = World::new("mail-servers").await;
+        let ask = |extra: Value| {
+            let mut v = json!({"account_name": "Ann's", "email_address": "ann@gmail.example", "connection": "comms_google"});
+            for (k, x) in extra.as_object().cloned().unwrap_or_default() {
+                v[k] = x;
+            }
+            w.k.insert(&w.ann, "EmailAccount", obj(v))
+        };
+        let words = "takes its servers from the provider's description";
+        refused(ask(json!({"smtp_host": "smtp.mine.example"})).await, "invalid", words);
+        refused(ask(json!({"imap_host": "imap.mine.example", "imap_username": "ann"})).await, "invalid", words);
+        refused(ask(json!({"smtp_port": 2525})).await, "invalid", words);
+        refused(ask(json!({"smtp_password": "hunter2"})).await, "invalid", words);
+        // The description switched off: nobody connects through it.
+        let kit = kit().await;
+        let input: ferrum_kernel::connections::ConnectionInput = serde_json::from_value(json!({
+            "name": "comms_google", "label": "Google Calendar and Gmail", "description": w.provider.description("google.json"),
+            "secrets": {"client_secret": "cs-test"}, "enabled": false,
+        }))
+        .unwrap();
+        kit.k.save_connection_def(&w.ws.admin, Some(w.connection), &input).await.unwrap();
+        refused(ask(json!({})).await, "invalid", "does not carry a mailbox for Comms");
+        let none: i64 = w.scalar("select count(*) from e_email_account where tenant_id = $1 and $2::uuid is not null", Uuid::nil()).await;
+        assert_eq!(none, 0, "no mailbox was made");
     });
 }

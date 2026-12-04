@@ -41,7 +41,7 @@ pub(crate) async fn owner_ctx(k: &Kernel, tenant: Uuid, owner: &str) -> Result<O
     Ok(user.map(|user| Ctx { user, email: owner.to_lowercase(), ..Ctx::system(tenant, schema) }))
 }
 
-async fn connected(k: &Kernel, ctx: &Ctx, connection: &str) -> Result<bool> {
+pub(crate) async fn connected(k: &Kernel, ctx: &Ctx, connection: &str) -> Result<bool> {
     Ok(k.personal_connections(ctx).await?.into_iter().any(|c| c["name"] == connection && c["status"] == json!("connected")))
 }
 

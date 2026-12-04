@@ -178,8 +178,30 @@ impl DocHook for AccountHook {
             return Err(Error::field("connection", "a mailbox's sign-in is chosen when it is connected, never changed"));
         }
         let Some(c) = s(doc, "connection") else { return Err(Error::field("connection", "say which sign-in reads this mailbox")) };
+        // Its servers are the provider's description's, never the person's own: no host, port or login of its own.
+        let own_server = ["smtp_host", "smtp_username", "imap_host", "imap_username"]
+            .into_iter()
+            .find(|f| s(doc, f).is_some())
+            .or_else(|| {
+                ["smtp_password", "imap_password"]
+                    .into_iter()
+                    .find(|f| doc.get(*f).is_some_and(|v| *v == json!(true) || v.as_str().is_some_and(|x| !x.is_empty())))
+            })
+            .or_else(|| {
+                [("smtp_port", 587), ("imap_port", 993)].into_iter().find(|(f, d)| doc.get(*f).and_then(Value::as_i64).is_some_and(|p| p != *d)).map(|(f, _)| f)
+            });
+        if let Some(f) = own_server {
+            return Err(Error::field(f, "a mailbox by sign-in takes its servers from the provider's description: leave it empty"));
+        }
         if old.is_none() {
             crate::remote_mail::meta_of(hc.kernel, hc.ctx.tenant, c).await?;
+            // Read through its owner's own sign-in at that provider, which they hold now (nobody else's).
+            if !hc.ctx.is_system
+                && s(doc, "owner").is_some_and(|o| o.eq_ignore_ascii_case(&hc.ctx.email))
+                && !crate::remote_mail::connected(hc.kernel, hc.ctx, c).await?
+            {
+                return Err(Error::field("connection", "sign in to that provider yourself first: a mailbox is read only through its owner's own sign-in"));
+            }
         }
         Ok(())
     }

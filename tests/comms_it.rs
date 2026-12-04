@@ -616,6 +616,8 @@ async fn scenario() {
     let mine = k.insert(alice, "EmailAccount", obj(json!({"account_name": "Mine", "email_address": "me@acme.test", "smtp_host": "x.test"}))).await;
     assert!(format!("{mine:?}").contains("say which sign-in reads this mailbox"), "{mine:?}");
     refused(mine, "invalid");
+    // With a sign-in named, servers of her own, someone else's sign-in and a switched-off description are each refused:
+    // tests/remote_mail_it.rs (a_member_never_gives_a_mailbox_servers_of_their_own, a_connected_mailbox_is_its_owners_alone).
     refused(
         k.insert(
             mgr,

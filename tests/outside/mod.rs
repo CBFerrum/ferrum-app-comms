@@ -345,11 +345,17 @@ impl World {
         }))
         .unwrap();
         let connection = kit.k.save_connection_def(&ws.admin, None, &input).await.expect("the description is a valid connection");
+        let w = World { k: kit.k.clone(), ws, ann, provider, connection };
+        w.sign_in(&w.ann).await;
+        w
+    }
+
+    /// `who` signs in at the provider through the connection, with their own account there.
+    pub async fn sign_in(&self, who: &Ctx) {
         let session = Uuid::now_v7();
-        let started = kit.k.connect_start(&ann, connection, session).await.expect("Ann starts her sign-in");
+        let started = self.k.connect_start(who, self.connection, session).await.expect("the sign-in starts");
         let state = query(&started).get("state").cloned().expect("a state");
-        kit.k.connect_finish(&ann, session, &state, Some("CODE-1"), None).await.expect("Ann is signed in");
-        World { k: kit.k.clone(), ws, ann, provider, connection }
+        self.k.connect_finish(who, session, &state, Some("CODE-1"), None).await.expect("signed in");
     }
 
     /// One of Ann's calendars kept in step with `remote` there.
