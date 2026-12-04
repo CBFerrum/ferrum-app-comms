@@ -149,7 +149,7 @@
         agent: {money: false, destructive: false, decides: false}
     - name: set_guest_link
       label: Guest Link
-      permission: read
+      permission: write
       collection: true
       hidden: true
       params:
@@ -163,7 +163,7 @@
         agent: {money: false, destructive: false, decides: true}
     - name: say
       label: Add to the Transcript
-      permission: read
+      permission: write
       collection: true
       hidden: true
       params:

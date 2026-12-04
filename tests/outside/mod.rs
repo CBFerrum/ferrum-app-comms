@@ -5,6 +5,7 @@
 
 pub use ferrum_kernel::capability::{Invocation, Receipt};
 pub use ferrum_kernel::{Ctx, Kernel, KernelSettings, Result};
+#[allow(unused_imports)] // each suite takes what it needs of the kit
 pub use ferrum_testkit::{App, Kit, Workspace, app, database, obj, refused, run, run_jobs, uid};
 pub use serde_json::{Value, json};
 use std::collections::BTreeMap;

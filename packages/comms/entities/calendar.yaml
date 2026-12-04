@@ -186,7 +186,7 @@
         agent: {money: false, destructive: false, decides: false}
     - name: change
       label: Change
-      permission: read
+      permission: write
       collection: true
       hidden: true
       params:
@@ -200,7 +200,7 @@
         agent: {money: false, destructive: false, decides: false}
     - name: remove
       label: Remove
-      permission: read
+      permission: write
       collection: true
       hidden: true
       params:

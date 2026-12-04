@@ -46,7 +46,7 @@
         agent: {money: false, destructive: true, decides: true}
     - name: set_filing
       label: Let Apps File My Mail
-      permission: read
+      permission: write
       collection: true
       hidden: true
       params:
@@ -58,7 +58,7 @@
         agent: {money: false, destructive: false, decides: true}
     - name: set_private
       label: Keep a Mailbox Private
-      permission: read
+      permission: write
       collection: true
       hidden: true
       params:
@@ -265,7 +265,7 @@
         returns: {type: object, properties: {id: {type: string, format: uuid, x-ferrum-link: Communication}, spam: {type: boolean}, note: {type: string}}}
     - name: mark_seen
       label: Mark Seen
-      permission: read
+      permission: write
       collection: true
       hidden: true
       params:

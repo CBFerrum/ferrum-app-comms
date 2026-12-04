@@ -40,6 +40,10 @@ roles:
       - {entity: Communication, read: true, write: true, create: true, if_owner: true}
       - {entity: EmailTemplate, read: true}
       - {entity: CalendarEvent, read: true, write: true, create: true, delete: true, if_owner: true}
+      # A collection action changing an event they own or one shared with them to change (the hook checks which).
+      - {entity: CalendarEvent, actions: [change, remove]}
+      # Mail they read through a record marked seen (the hook checks they may read it).
+      - {entity: Communication, actions: [mark_seen]}
       - {entity: Calendar, read: true, write: true, create: true, delete: true, if_owner: true}
       # Their own mailbox by sign-in (transport Connection): theirs alone.
       - {entity: EmailAccount, read: true, write: true, create: true, delete: true, if_owner: true}
@@ -60,9 +64,12 @@ roles:
       - {entity: ChatWebhook, read: true, write: true, create: true, delete: true, via: channel.members.member}
       # A call's settings (no title, no people); its controls check that the caller is a host. A room is started by anyone.
       - {entity: Meeting, read: true, create: true}
+      # A room's guest link and its transcript lines: the hook checks the caller is a host, or in the call.
+      - {entity: Meeting, actions: [set_guest_link, say]}
       - {entity: RecordMeeting, read: true}
       # Their own choices about their mail (comms.comms_settings.set_filing): the settings themselves hold no secret they see.
       - {entity: CommsSettings, read: true}
+      - {entity: CommsSettings, actions: [set_filing, set_private]}
       # The shared address book, for mail and contacts apps (CRM's roles edit it).
       - {entity: Contact, read: true}
       - {entity: Address, read: true}
