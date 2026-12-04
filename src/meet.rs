@@ -186,7 +186,7 @@ fn uuid(seg: &str) -> Result<Uuid> {
 }
 
 /// `POST /meet/rooms {title?}`: a room to meet in now.
-pub(crate) async fn new_room(k: &Kernel, tx: &mut Tx, ctx: &Ctx, body: Map<String, Value>) -> Result<Value> {
+pub(crate) async fn new_room(_k: &Kernel, tx: &mut Tx, ctx: &Ctx, body: Map<String, Value>) -> Result<Value> {
     let title = body.get("title").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()).map_or_else(|| "Meeting".into(), |t| util::cut(t, 140));
     let id = Uuid::new_v4();
     sqlx::query("insert into comms_meeting (tenant_id, id, title, created_by) values ($1, $2, $3, $4)")

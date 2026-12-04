@@ -44,14 +44,15 @@ pub(super) async fn route_operations(t: &T, users: &HashMap<String, Ctx>) {
     refused(op(k, carol, "comms.calendar_event.remove", json!({"params": {"event": made_id}}), "rm-1").await, "forbidden");
 
     // only_a_guest_answers_an_invitation
-    let invite = uid(&k
-        .insert(
+    let invite = uid(&Value::Object(
+        k.insert(
             alice,
             "CalendarEvent",
             obj(json!({"subject": "Review", "starts_at": soon(30), "ends_at": soon(31), "attendees": [{"email": "bob@acme.test"}]})),
         )
         .await
-        .unwrap());
+        .unwrap(),
+    ));
     op(k, bob, "comms.calendar_event.rsvp", json!({"id": invite, "params": {"response": "Accepted"}}), "rsvp-1").await.expect("a guest answers");
     let response: String =
         t.scalar(&format!("select response from {} where tenant_id = $1 and parent_id = $2", "e_calendar_event__attendees"), Some(invite)).await;
@@ -73,14 +74,15 @@ pub(super) async fn route_operations(t: &T, users: &HashMap<String, Ctx>) {
         .expect("the organizer decides");
 
     // a_refresh_fetches_after_the_commit: nothing is fetched by the operation itself; the job does it
-    let sub_cal = uid(&k
-        .insert(
+    let sub_cal = uid(&Value::Object(
+        k.insert(
             &Ctx::system(t.tenant, k.registry.schema(t.tenant).await.unwrap()),
             "Calendar",
             obj(json!({"calendar_name": "Feed", "owner": "alice@acme.test", "is_subscription": true, "feed_label": "example.test", "counts_busy": false})),
         )
         .await
-        .unwrap());
+        .unwrap(),
+    ));
     let queued = op(k, alice, "comms.calendar.refresh", json!({"id": sub_cal}), "refresh-1").await.expect("refresh queued");
     assert_eq!(queued.result["queued"], json!(true));
     let jobs: i64 =

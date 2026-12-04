@@ -145,14 +145,10 @@ pub(super) async fn record_meetings(t: &T, users: &HashMap<String, Ctx>, livekit
     run().await;
     assert_eq!(sent(livekit, "DeleteRoom").iter().filter(|b| b["room"] == json!(room)).count(), 1, "closed once, after the commit");
     assert!(!sent(livekit, "ListParticipants").is_empty(), "the last attendance was read first");
-    let queued = || {
-        t.scalar::<i64>(
-            &format!(
-                "select count(*) from job where tenant_id = $1 and kind = 'comms.meet_command' and payload->>'meeting' = '{id}' and ($2::uuid is null or true)"
-            ),
-            None,
-        )
-    };
+    let sql = format!(
+        "select count(*) from job where tenant_id = $1 and kind = 'comms.meet_command' and payload->>'meeting' = '{id}' and ($2::uuid is null or true)"
+    );
+    let queued = || t.scalar::<i64>(&sql, None);
     assert_eq!(queued().await, 1);
     let twice = op(k, mgr, "end", json!({"id": id, "params": {}}), "meeting:1:end-again").await.unwrap();
     assert_eq!(twice.result["ended_at"], ended.result["ended_at"], "an ended meeting is answered unchanged");

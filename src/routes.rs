@@ -102,7 +102,6 @@ pub(crate) struct Route {
     pub mapping: Option<Map<String, Value>>,
     pub verified_only: bool,
     pub keep_in_mailbox: bool,
-    pub run_as: Option<Uuid>,
     pub had_error: bool,
 }
 
@@ -137,7 +136,6 @@ pub(crate) async fn load(k: &Kernel, tenant: Uuid, channel: &str) -> Result<Vec<
             mapping: d.get("mapping").and_then(Value::as_object).cloned().filter(|m| !m.is_empty()),
             verified_only: b(&d, "verified_only"),
             keep_in_mailbox: d.get("keep_in_mailbox").and_then(Value::as_bool).unwrap_or(true),
-            run_as,
             had_error: s(&d, "last_error").is_some(),
         };
         let runner = match run_as {

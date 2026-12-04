@@ -4,7 +4,7 @@
 #![allow(dead_code)]
 
 pub use ferrum_kernel::capability::{Invocation, Receipt};
-pub use ferrum_kernel::{Ctx, Error, Kernel, KernelSettings, Result};
+pub use ferrum_kernel::{Ctx, Kernel, KernelSettings, Result};
 pub use ferrum_testkit::{App, Kit, Workspace, app, database, obj, refused, run, run_jobs, uid};
 pub use serde_json::{Value, json};
 use std::collections::BTreeMap;

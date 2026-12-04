@@ -471,6 +471,8 @@ async fn timed<T>(f: impl std::future::Future<Output = Result<T>>) -> Result<T> 
     tokio::time::timeout(NET_TIMEOUT, f).await.map_err(|_| Error::Unavailable("IMAP: the server did not answer in time".into()))?
 }
 
+// ring's provider without post-quantum key exchange: the one the platform's rustls features build (no aws-lc-rs).
+#[allow(deprecated)]
 fn tls() -> Result<tokio_rustls::TlsConnector> {
     let provider = rustls::crypto::CryptoProvider::get_default().cloned().unwrap_or_else(|| Arc::new(rustls::crypto::ring::default_provider()));
     let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
