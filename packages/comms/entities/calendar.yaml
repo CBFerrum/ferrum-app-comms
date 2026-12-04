@@ -95,7 +95,7 @@
         agent: {money: false, destructive: false, decides: false}
     - name: disconnect
       label: Disconnect
-      permission: delete
+      permission: write
       condition: "doc.connection != null && doc.connection != ''"
       confirm: "The copies of its outside events leave Ferrum. Nothing changes at the provider. Continue?"
       contract:
