@@ -304,7 +304,9 @@ fn busy_counts_synced_and_subscribed_calendars_that_count() {
 }
 
 async fn booked(w: &World, booking: Uuid, owner: &str, key: &str) -> Result<Receipt> {
-    let values = json!({"subject": "Booking: haircut", "starts_at": at(26), "ends_at": at(27), "owner": owner, "locked": true,
+    // Whole hours, so that the same call made twice (a repeat under its key) carries the same input.
+    let hour = |h: i64| (chrono::Utc::now() + chrono::Duration::hours(h)).format("%Y-%m-%dT%H:00:00Z").to_string();
+    let values = json!({"subject": "Booking: haircut", "starts_at": hour(26), "ends_at": hour(27), "owner": owner, "locked": true,
                         "reference_entity": "Booking", "reference_id": booking.to_string()});
     w.app_call(&w.ann, Invocation::new("comms.calendar_event.create", json!({"values": values})).key(key.to_string())).await
 }

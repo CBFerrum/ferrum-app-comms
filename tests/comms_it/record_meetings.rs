@@ -99,7 +99,8 @@ pub(super) async fn record_meetings(t: &T, users: &HashMap<String, Ctx>, livekit
     let mut nothing = open_input(Uuid::new_v4(), alice.user, 5, 65);
     nothing["params"]["reference_entity"] = json!("  ");
     let wrong = op(k, mgr, "open", nothing, "meeting:bad-3").await.unwrap_err();
-    assert!(wrong.to_string().contains("a meeting belongs to a record: say which"), "{wrong}");
+    // The gate refuses a blank required parameter before the handler does (its own words name the parameter).
+    assert!(wrong.to_string().contains("reference_entity"), "{wrong}");
     refused(op(k, mgr, "open", open_input(Uuid::new_v4(), Uuid::new_v4(), 5, 65), "meeting:bad-4").await, "invalid");
 
     // a_comms_user_cannot_open_one
