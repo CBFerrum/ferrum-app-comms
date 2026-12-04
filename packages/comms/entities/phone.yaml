@@ -68,7 +68,7 @@
       label: Call
       permission: read
       params:
-        - {name: to, label: Number, type: phone, required: true, description: "+ and 8 to 15 digits"}
+        - {name: to, label: Number, type: data, required: true, description: "+ and 8 to 15 digits"}
         - {name: entity, label: Entity, type: data, description: "The record the call is about, when placed from one"}
         - {name: record, label: Record, type: data}
       contract:
