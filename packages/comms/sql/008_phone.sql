@@ -28,7 +28,6 @@ alter table comms_recording
   add column if not exists delete_after timestamptz,
   -- The recording as a file of the platform's, once moved out of the meeting engine's scratch bucket.
   add column if not exists file_id uuid;
-create index if not exists comms_recording_due on comms_recording (delete_after) where delete_after is not null;
 
 do $$
 declare t text;
