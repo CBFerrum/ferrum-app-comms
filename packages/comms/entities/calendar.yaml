@@ -101,7 +101,7 @@
       contract:
         effect: transactional_action
         returns: {type: object, properties: {removed: {type: integer}}}
-        completion: "The calendar, its copies of outside events and their links are gone; the provider is untouched"
+        completion: "Its copies of outside events and their links are gone and it is kept in step no more; the calendar itself is removed right after the commit; the provider is untouched"
         agent: {money: false, destructive: true, decides: false}
     - name: refresh
       label: Fetch Now

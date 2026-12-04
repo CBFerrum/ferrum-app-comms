@@ -63,13 +63,12 @@ roles:
       # The incoming webhooks of their channels: everyone in sees them; only owners make and change them (the hook says so).
       - {entity: ChatWebhook, read: true, write: true, create: true, delete: true, via: channel.members.member}
       # A call's settings (no title, no people); its controls check that the caller is a host. A room is started by anyone.
-      - {entity: Meeting, read: true, create: true}
-      # A room's guest link and its transcript lines: the hook checks the caller is a host, or in the call.
-      - {entity: Meeting, actions: [set_guest_link, say]}
+      # A room's guest link and its transcript lines (set_guest_link, say): the hook checks the caller is a host, or in the call.
+      # One rule per entity and kind: a second plain rule for the same entity would replace this one at install.
+      - {entity: Meeting, read: true, create: true, actions: [set_guest_link, say]}
       - {entity: RecordMeeting, read: true}
       # Their own choices about their mail (comms.comms_settings.set_filing): the settings themselves hold no secret they see.
-      - {entity: CommsSettings, read: true}
-      - {entity: CommsSettings, actions: [set_filing, set_private]}
+      - {entity: CommsSettings, read: true, actions: [set_filing, set_private]}
       # The shared address book, for mail and contacts apps (CRM's roles edit it).
       - {entity: Contact, read: true}
       - {entity: Address, read: true}

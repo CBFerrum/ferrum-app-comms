@@ -20,6 +20,7 @@
 
 use crate::util::{self, b, s};
 use async_trait::async_trait;
+use ferrum_kernel::jobs::{Job, JobHandler, NewJob};
 use ferrum_kernel::{Ctx, Doc, DocHook, Error, HookCtx, Kernel, Result, Tx};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -405,6 +406,31 @@ pub async fn place_event(k: &Kernel, tx: &mut Tx, ctx: &Ctx, doc: &mut Doc) -> R
     Ok(())
 }
 
+/// Deletes a calendar that was disconnected (`disconnect` leaves it with no connection and queues this).
+pub(crate) const DROP: &str = "comms.calendar.drop";
+
+pub struct DropCalendar;
+
+#[async_trait]
+impl JobHandler for DropCalendar {
+    fn kind(&self) -> &'static str {
+        DROP
+    }
+
+    fn title(&self) -> &'static str {
+        "Remove a disconnected calendar"
+    }
+
+    async fn run(&self, k: &Kernel, job: &Job) -> Result<Value> {
+        let id: Uuid = job.payload["calendar"].as_str().and_then(|c| c.parse().ok()).ok_or_else(|| Error::invalid("a calendar's id"))?;
+        let sys = Ctx::system(job.tenant_id, k.registry.schema(job.tenant_id).await?);
+        match k.delete(&sys, "Calendar", id, None).await {
+            Ok(()) | Err(Error::NotFound(_)) => Ok(json!({"removed": true})),
+            Err(e) => Err(e),
+        }
+    }
+}
+
 /// A calendar made, changed or acted on through the gate (`comms.calendar.*`): a person's own calendars, and those kept in
 /// step with an outside calendar (src/sync.rs).
 pub struct CalendarHook;
@@ -541,8 +567,24 @@ impl DocHook for CalendarHook {
                         .execute(&mut **hc.tx)
                         .await?;
                 }
-                // Its links and cursor go with it (their foreign keys); the provider is not called.
-                hc.kernel.delete_tx(&sys, hc.tx, "Calendar", id, None).await?;
+                // Its links and cursor go, and it is kept in step no more; the provider is not called. The calendar itself
+                // is deleted by a job right after the commit: an action never deletes the record it runs on (the gate
+                // reads it again after the handler).
+                for table in ["comms_calendar_link", "comms_calendar_cursor"] {
+                    sqlx::query(sqlx::AssertSqlSafe(format!("delete from {table} where tenant_id = $1 and calendar_id = $2")))
+                        .bind(hc.ctx.tenant)
+                        .bind(id)
+                        .execute(&mut **hc.tx)
+                        .await?;
+                }
+                sqlx::query("update e_calendar set connection = null, remote_id = null, sync_out = false where tenant_id = $1 and id = $2")
+                    .bind(hc.ctx.tenant)
+                    .bind(id)
+                    .execute(&mut **hc.tx)
+                    .await?;
+                let mut job = NewJob::new(DROP, json!({"calendar": id}));
+                job.dedupe_key = Some(format!("{DROP}:{id}"));
+                ferrum_kernel::jobs::enqueue(hc.tx, hc.ctx.tenant, None, job).await?;
                 Ok(Some(json!({"removed": copies.len()})))
             }
             _ => Ok(None),

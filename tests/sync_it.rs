@@ -55,10 +55,10 @@ fn our_own_write_coming_back_changes_nothing() {
         let e = ann_event(&w, "Planning", None, json!({})).await;
         w.settle().await;
         assert_eq!(w.provider.count("POST", "/events/import"), 1, "pushed once");
-        let version: i64 = w.scalar("select version from e_calendar_event where tenant_id = $1 and id = $2", e).await;
+        let version: i64 = w.scalar("select version::bigint from e_calendar_event where tenant_id = $1 and id = $2", e).await;
         // The provider gives the event back on the next pull: its content hashes as agreed, so nothing changes.
         w.sync(cal, "echo").await;
-        let after: i64 = w.scalar("select version from e_calendar_event where tenant_id = $1 and id = $2", e).await;
+        let after: i64 = w.scalar("select version::bigint from e_calendar_event where tenant_id = $1 and id = $2", e).await;
         assert_eq!(after, version, "the echo did not write the event");
         assert_eq!(w.provider.count("PATCH", "/events/"), 0, "nor was anything written back");
         assert_eq!(w.copies(cal).await, 0, "and our own event is not copied as an outside one");
@@ -121,9 +121,9 @@ fn a_local_edit_is_pushed_and_not_pulled_back() {
         w.k.update(&w.ann, "CalendarEvent", e, obj(json!({"subject": "Standup, moved"})), None).await.unwrap();
         w.settle().await;
         assert_eq!(w.provider.live()[0].body["summary"], json!("Standup, moved"), "pushed");
-        let version: i64 = w.scalar("select version from e_calendar_event where tenant_id = $1 and id = $2", e).await;
+        let version: i64 = w.scalar("select version::bigint from e_calendar_event where tenant_id = $1 and id = $2", e).await;
         w.sync(cal, "after-edit").await;
-        let after: i64 = w.scalar("select version from e_calendar_event where tenant_id = $1 and id = $2", e).await;
+        let after: i64 = w.scalar("select version::bigint from e_calendar_event where tenant_id = $1 and id = $2", e).await;
         assert_eq!(after, version, "the pushed change coming back is not applied again");
         // The link agrees with what was pushed (its compare-and-set took the new hash).
         let hash: String = w.scalar("select content_hash from comms_calendar_link where tenant_id = $1 and event_id = $2", e).await;
@@ -361,9 +361,11 @@ fn disconnect_removes_the_copies_only() {
         assert_eq!(w.links(cal).await, 0, "its links went with it");
         let kept: i64 = w.scalar("select count(*) from e_calendar_event where tenant_id = $1 and id = $2", own).await;
         assert_eq!(kept, 1, "Ferrum's own event stays, in another calendar");
-        let gone: i64 = w.scalar("select count(*) from e_calendar where tenant_id = $1 and id = $2", cal).await;
-        assert_eq!(gone, 0);
+        let synced: i64 = w.scalar("select count(*) from e_calendar where tenant_id = $1 and id = $2 and connection is not null", cal).await;
+        assert_eq!(synced, 0, "kept in step no more");
         w.settle().await;
+        let gone: i64 = w.scalar("select count(*) from e_calendar where tenant_id = $1 and id = $2", cal).await;
+        assert_eq!(gone, 0, "and removed by its job after the commit");
         assert_eq!(w.provider.count("DELETE", "/events/"), deletes, "the provider is untouched");
         assert_eq!(w.provider.live().len(), 2);
     });

@@ -335,8 +335,13 @@ impl World {
     /// Workspace `slug` with Comms and the test app, the Google description saved (switched on, its client secret
     /// given) and Ann signed in through it.
     pub async fn new(slug: &str) -> World {
+        World::with(slug, &["comms", "booker"]).await
+    }
+
+    /// The same with the workspace's packages named (another app's records for a route to make).
+    pub async fn with(slug: &str, packages: &[&str]) -> World {
         let kit = kit().await;
-        let ws = kit.workspace(slug, &["comms", "booker"], Value::Null).await;
+        let ws = kit.workspace(slug, packages, Value::Null).await;
         let ann = ws.user(&format!("ann@{slug}.test"), &["Comms User"]).await;
         let provider = Provider::start().await;
         let input: ferrum_kernel::connections::ConnectionInput = serde_json::from_value(json!({

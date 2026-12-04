@@ -472,6 +472,30 @@ async fn apply(k: &Kernel, tx: &mut Tx, ctx: &Ctx, cal: &Cal, r: &Remote) -> Res
                 .await?;
             l.remote_id = r.id.clone();
         }
+        // No link at all (it was lost): our event, while it is here, is linked again as ours, never copied as theirs.
+        if link.is_none() && !r.removed {
+            let here: bool = sqlx::query_scalar("select exists (select 1 from e_calendar_event where tenant_id = $1 and id = $2)")
+                .bind(cal.tenant)
+                .bind(event)
+                .fetch_one(&mut **tx)
+                .await?;
+            if here {
+                sqlx::query(
+                    "insert into comms_calendar_link (tenant_id, calendar_id, remote_id, event_id, occurrence, origin, content_hash, etag) \
+                     values ($1, $2, $3, $4, coalesce($5, '-infinity'::timestamptz), 'here', $6, $7) on conflict do nothing",
+                )
+                .bind(cal.tenant)
+                .bind(cal.id)
+                .bind(&r.id)
+                .bind(event)
+                .bind(occ)
+                .bind(r.fields.hash())
+                .bind(&r.etag)
+                .execute(&mut **tx)
+                .await?;
+                return Ok(None);
+            }
+        }
     }
     let busy = |f: &Fields| (!f.free).then_some((f.start, f.end));
     if r.removed {

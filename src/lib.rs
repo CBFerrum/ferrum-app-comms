@@ -97,6 +97,7 @@ pub fn register(hooks: &mut HookRegistry) {
     hooks.add_job_handler(Arc::new(preview::LinkPreviews { stand_in: false }));
     hooks.add_job_handler(Arc::new(hosts::MeetCommand));
     hooks.add_job_handler(Arc::new(sync::CalendarSync));
+    hooks.add_job_handler(Arc::new(calendars::DropCalendar));
     hooks.add_job_handler(Arc::new(subscribe::RefreshJob));
     hooks.add_personal_held(Arc::new(meetings::Attendance));
     // Phone lines (S15): their records, LiveKit's installation-wide callback, and the jobs that talk to the phone server.

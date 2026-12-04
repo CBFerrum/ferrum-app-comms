@@ -121,22 +121,35 @@ fn sent_mail_goes_by_the_connection_with_its_headers() {
         w.ws.drain().await;
         run_jobs(&w.k).await;
         let sent = w.provider.state.lock().unwrap().sent.clone();
-        assert_eq!(sent.len(), 1, "sent once, by the provider");
+        let (status, error): (String, Option<String>) = {
+            let mut tx = w.k.db.tenant_tx(w.ws.tenant).await.unwrap();
+            let r = sqlx::query_as("select status, error from e_communication where tenant_id = $1 and id = $2")
+                .bind(w.ws.tenant)
+                .bind(uid(&made.result))
+                .fetch_one(&mut *tx)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            r
+        };
+        let calls = w.provider.state.lock().unwrap().calls.clone();
+        assert_eq!(sent.len(), 1, "sent once, by the provider (the mail is {status}: {error:?}; the provider was asked {calls:?})");
         assert!(sent[0].contains("Subject: By my sign-in") && sent[0].contains("In-Reply-To: <order-1@customer.example>"), "{}", sent[0]);
         let status: String = w.scalar("select status from e_communication where tenant_id = $1 and id = $2", uid(&made.result)).await;
-        assert_eq!(status, "Sent");
+        assert_eq!(status, "Sent", "{error:?}");
     });
 }
 
 #[test]
 fn routes_do_not_take_personal_mail() {
     run(async {
-        let w = World::new("mail-routes").await;
+        // A route makes another app's records (Comms' own are never a route's): ERP's customers here.
+        let w = World::with("mail-routes", &["comms", "booker", "erp"]).await;
         // A route takes mail to this address (as an app's would); a person's own mailbox is not the route's to take.
         mailbox(&w, false).await;
         let sys = Ctx::system(w.ws.tenant, w.k.registry.schema(w.ws.tenant).await.unwrap());
         let route =
-            json!({"channel": "Email", "address": "annfalse@gmail.example", "target_entity": "CalendarTask", "operation": "create", "keep_in_mailbox": false});
+            json!({"channel": "Email", "address": "annfalse@gmail.example", "target_entity": "Customer", "operation": "create", "keep_in_mailbox": false});
         w.k.insert(&sys, "InboundRoute", obj(route)).await.expect("a route on the mailbox's address");
         w.provider.state.lock().unwrap().mail.push(("m1".into(), raw("route-1", "client@customer.example", "annfalse@gmail.example", "Personal")));
         round(&w).await;
