@@ -68,18 +68,18 @@ operator_settings:
     default: "false"
     applies: live
     doc: true once LiveKit Ingress runs beside LiveKit, to play voicemail greetings and recording notices into calls.
-  - key: call_recordings_bucket
-    env: FERRUM_CALL_RECORDINGS_BUCKET
+  - key: meet_egress_bucket
+    env: FERRUM_MEET_EGRESS_BUCKET
     applies: live
-    doc: Optional. The bucket Egress writes call recordings and voicemail into. Its key and secret are Comms' secrets calls.s3_key and calls.s3_secret.
-  - key: call_recordings_endpoint
-    env: FERRUM_CALL_RECORDINGS_ENDPOINT
+    doc: "Optional. The meeting engine's scratch bucket: LiveKit Egress writes only through an object store's own keys, so it writes call recordings and voicemail here, and Comms moves each into Ferrum's files as soon as it is complete and deletes it here. Its key and secret are kept only in the vault: meet.egress_s3_key and meet.egress_s3_secret."
+  - key: meet_egress_endpoint
+    env: FERRUM_MEET_EGRESS_ENDPOINT
     applies: live
-    doc: The bucket's S3 address (https://s3.example.com), for Egress and for the links people hear recordings by.
-  - key: call_recordings_region
-    env: FERRUM_CALL_RECORDINGS_REGION
+    doc: The scratch bucket's S3 address (https://s3.example.com), for Egress and for Comms' one read and delete of each recording.
+  - key: meet_egress_region
+    env: FERRUM_MEET_EGRESS_REGION
     applies: live
-    doc: Optional. The bucket's region; us-east-1 when unset.
+    doc: Optional. The scratch bucket's region; us-east-1 when unset.
 packages: [comms]
 uninstall: ask
 # Comms' own interface (Ferrum docs/plan/apps-ui.md): one interface, four routes.

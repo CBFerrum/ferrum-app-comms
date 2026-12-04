@@ -198,6 +198,13 @@ async fn queue_invitation(hc: &mut HookCtx<'_>, doc: &Doc, to: &str, method: &st
     if let Some(l) = &join {
         html.push_str(&format!("<p>Join: <a href=\"{0}\">{0}</a></p>", e(l)));
     }
+    // Its PIN, once the phone server takes it (made by upkeep for the next day's meetings; the guests hear it then).
+    if method != "CANCEL"
+        && let Some(event) = util::id(doc, "id")
+        && let Some((number, pin)) = crate::phone_media::dial_in_tx(hc.tx, hc.ctx.tenant, &crate::phone_media::event_room(hc.ctx.tenant, event)).await?
+    {
+        html.push_str(&format!("<p>Dial in: {} PIN {}#</p>", e(&number), e(&pin)));
+    }
     // Someone outside the workspace answers from the invitation itself, with no account.
     if method != "CANCEL"
         && let Some(base) = answer_link(hc.kernel, hc.tx, hc.ctx.tenant, doc, to).await?

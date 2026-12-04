@@ -23,6 +23,7 @@ pub(crate) async fn meta_of(k: &Kernel, tenant: Uuid, connection: &str) -> Resul
     let sys = Ctx::system(tenant, k.registry.schema(tenant).await?);
     let found = k.connection_defs(&sys).await?.into_iter().find(|c| c["name"] == connection && !c["id"].is_null());
     let Some(c) = found else { return Err(Error::field("connection", "no connection of that name is set up here")) };
+    crate::sync::shipped_client(&c["description"])?;
     let lists = c["description"]["apps"].as_array().is_some_and(|a| a.iter().any(|x| x == "comms"));
     let meta = c["description"].pointer("/meta/comms/mail").cloned().unwrap_or(Value::Null);
     if c["enabled"] != json!(true) || !lists || ["changes", "raw", "send"].iter().any(|k| meta.get(*k).is_none()) {

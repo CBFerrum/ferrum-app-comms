@@ -7,15 +7,15 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 pub async fn all(t: &T, vault: &Vault, line: Uuid) {
-    // The operator's bucket beside Egress: the stand-in answers its presigned requests too.
+    // The meeting engine's scratch bucket beside Egress: the stand-in answers its signed requests too.
     // SAFETY: the one test in this process.
     unsafe {
         std::env::set_var("FERRUM_MEET_RECORDINGS", "true");
-        std::env::set_var("FERRUM_CALL_RECORDINGS_BUCKET", "calls");
-        std::env::set_var("FERRUM_CALL_RECORDINGS_ENDPOINT", &t.lk.url);
-        std::env::set_var("FERRUM_CALL_RECORDINGS_REGION", "eu-west-1");
+        std::env::set_var("FERRUM_MEET_EGRESS_BUCKET", "calls");
+        std::env::set_var("FERRUM_MEET_EGRESS_ENDPOINT", &t.lk.url);
+        std::env::set_var("FERRUM_MEET_EGRESS_REGION", "eu-west-1");
     }
-    for (name, value) in [("calls.s3_key", "AKIDCALLS"), ("calls.s3_secret", "calls-bucket-secret")] {
+    for (name, value) in [("meet.egress_s3_key", "AKIDCALLS"), ("meet.egress_s3_secret", "calls-bucket-secret")] {
         let rule = Rule { reveal: true, hosts: vec!["127.0.0.1".into()], ..Default::default() };
         vault.set(&t.k, Scope::Installation, name, New::Value(Zeroizing::new(value.as_bytes().to_vec())), rule).await.unwrap();
     }
@@ -27,6 +27,7 @@ pub async fn all(t: &T, vault: &Vault, line: Uuid) {
     let meetings = dialin_line(t).await;
     pin_unique_per_line(t, meetings).await;
     dialin_rule_removed_after_meeting(t).await;
+    invitation_carries_dial_in(t).await;
 }
 
 /// A call that came in and Ana answered.
@@ -74,8 +75,14 @@ async fn told_required_without_notice(t: &T, line: Uuid, call: Uuid) {
     assert_eq!((recording.as_str(), consent.as_str()), ("Recording", "ana@acme.test said they told them"));
 }
 
-/// LiveKit says the recording is done: kept for the line's days, heard by a five-minute link; once its time is over,
-/// upkeep deletes the object and the call says so.
+/// The recording's file in the platform's files, and the call's.
+async fn recording_file(t: &T, call: Uuid) -> Option<Uuid> {
+    t.scalar(t.acme, &format!("select file_id from comms_recording where tenant_id = $1 and call_id = '{call}' order by started_at desc limit 1")).await
+}
+
+/// LiveKit says the recording is done: a job moves it into the platform's files (attached to the call) and deletes it
+/// from the scratch bucket; it is kept for the line's days and heard as the call's file; once its time is over, upkeep
+/// removes the file and the call says so.
 async fn recording_deleted_after_retention(t: &T, call: Uuid) {
     let egress: String = t.scalar(t.acme, &format!("select egress_id from comms_recording where tenant_id = $1 and call_id = '{call}'")).await;
     let room = format!("{}-pc-_{CALLER}_SCL_2", t.acme.simple());
@@ -90,17 +97,40 @@ async fn recording_deleted_after_retention(t: &T, call: Uuid) {
         .await;
     assert!((89.9..=90.0).contains(&days), "the line keeps 90 days: {days}");
     let object: String = t.scalar(t.acme, &format!("select object_key from comms_recording where tenant_id = $1 and call_id = '{call}'")).await;
+    assert_eq!(recording_file(t, call).await, None, "nothing kept before the job");
+    t.jobs().await;
+    let signed = |m: &str| t.lk.bucket(m).iter().any(|p| p.starts_with(&format!("/calls/{object}?")) && p.contains("X-Amz-Signature="));
+    assert!(signed("GET") && signed("DELETE"), "read once and deleted from the scratch bucket: {:?}", t.lk.bucket("DELETE"));
+    let file = recording_file(t, call).await.expect("the recording is a platform file");
+    let (entity, record, left): (Option<String>, Option<Uuid>, Option<String>) = {
+        let mut tx = t.k.db.tenant_tx(t.acme).await.unwrap();
+        let r = sqlx::query_as(
+            "select f.entity, f.record_id, r.object_key from file_object f join comms_recording r on r.tenant_id = f.tenant_id and r.file_id = f.id \
+             where f.tenant_id = $1 and f.id = $2",
+        )
+        .bind(t.acme)
+        .bind(file)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        r
+    };
+    assert_eq!((entity.as_deref(), record, left), (Some("PhoneCall"), Some(call), None), "attached to its call, nothing left in the bucket");
+    let state: String = t.scalar(t.acme, &format!("select recording from e_phone_call where tenant_id = $1 and id = '{call}'")).await;
+    assert_eq!(state, "Kept");
+    // One file for the call.
+    let files: i64 = t.scalar(t.acme, &format!("select count(*) from file_object where tenant_id = $1 and record_id = '{call}'")).await;
+    assert_eq!(files, 1);
     let heard = t.k.hooks.site("comms").unwrap().handle(&t.k, site(t, &t.raj, &format!("/phone/calls/{call}/recording"))).await.unwrap();
-    let location = heard.headers.iter().find(|(h, _)| h == "location").map(|(_, v)| v.clone()).unwrap();
-    assert_eq!(heard.status, 302);
-    assert!(location.starts_with(&format!("{}/calls/{object}?", t.lk.url)) && location.contains("X-Amz-Signature="), "{location}");
-    // Its days are over: upkeep deletes it.
+    assert_eq!(heard.status, 200);
+    assert!(heard.headers.iter().any(|(h, v)| h == ferrum_kernel::hooks::STREAM_FILE_HEADER && *v == file.to_string()), "{:?}", heard.headers);
+    // Its days are over: upkeep removes the file.
     t.exec(t.acme, "update comms_recording set delete_after = now() - interval '1 minute' where tenant_id = $1 and kind = 'call'").await;
     ferrum_app_comms::phone_upkeep(&t.k, t.acme).await.unwrap();
-    assert!(t.lk.bucket("DELETE").iter().any(|p| p.starts_with(&format!("/calls/{object}?"))), "{:?}", t.lk.bucket("DELETE"));
-    let left: i64 =
-        t.scalar(t.acme, &format!("select count(*) from comms_recording where tenant_id = $1 and call_id = '{call}' and object_key is not null")).await;
-    assert_eq!(left, 0);
+    let gone: i64 = t.scalar(t.acme, &format!("select count(*) from file_object where tenant_id = $1 and id = '{file}'")).await;
+    assert_eq!(gone, 0, "the file is removed");
+    assert_eq!(recording_file(t, call).await, None);
     let state: String = t.scalar(t.acme, &format!("select recording from e_phone_call where tenant_id = $1 and id = '{call}'")).await;
     assert_eq!(state, "Deleted");
 }
@@ -115,15 +145,21 @@ async fn erasure_deletes_call_recordings(t: &T) {
     t.told(SECRET, &json!({"event": "egress_ended", "id": "EV_eg3", "egressInfo": {"egressId": egress, "roomName": room, "status": "EGRESS_COMPLETE"}}))
         .await
         .unwrap();
-    let object: String = t.scalar(t.acme, &format!("select object_key from comms_recording where tenant_id = $1 and call_id = '{call}'")).await;
+    t.jobs().await;
+    let file = recording_file(t, call).await.expect("kept as a platform file");
     let person = ferrum_kernel::privacy::Person { email: "nobody@elsewhere.test".into(), phone: Some(CALLER.into()), ..Default::default() };
     t.k.erase_personal_data_of(&t.admin, &person, "they asked").await.unwrap();
     let number: Option<String> = t.scalar(t.acme, &format!("select other_number from e_phone_call where tenant_id = $1 and id = '{call}'")).await;
     assert_eq!(number, None);
     t.jobs().await;
-    assert!(t.lk.bucket("DELETE").iter().any(|p| p.starts_with(&format!("/calls/{object}?"))), "deleted after the erasure's commit");
-    let left: i64 =
-        t.scalar(t.acme, &format!("select count(*) from comms_recording where tenant_id = $1 and call_id = '{call}' and object_key is not null")).await;
+    let gone: i64 = t.scalar(t.acme, &format!("select count(*) from file_object where tenant_id = $1 and id = '{file}'")).await;
+    assert_eq!(gone, 0, "its file is removed after the erasure's commit");
+    let left: i64 = t
+        .scalar(
+            t.acme,
+            &format!("select count(*) from comms_recording where tenant_id = $1 and call_id = '{call}' and (object_key is not null or file_id is not null)"),
+        )
+        .await;
     assert_eq!(left, 0);
 }
 
@@ -201,6 +237,31 @@ async fn dialin_rule_removed_after_meeting(t: &T) {
     assert!(t.lk.saw("DeleteSIPDispatchRule").iter().any(|r| r["sip_dispatch_rule_id"] == json!(rule)));
     let left: i64 = t.scalar(t.acme, &format!("select count(*) from comms_dialin where tenant_id = $1 and room = '{room}'")).await;
     assert_eq!(left, 0);
+}
+
+/// An event with its meeting here: once its PIN works, its outside guest gets the invitation again, carrying the number
+/// and the PIN (the first invitation, sent before there was one, carries neither).
+async fn invitation_carries_dial_in(t: &T) {
+    let start = chrono::Utc::now() + chrono::Duration::hours(2);
+    let values = json!({"subject": "Review", "starts_at": start.to_rfc3339(), "ends_at": (start + chrono::Duration::hours(1)).to_rfc3339(),
+                        "attendees": [{"email": "guest@partner.test"}]});
+    let event = uid(&Value::Object(t.k.insert(&t.ana, "CalendarEvent", obj(values)).await.unwrap()));
+    t.exec(t.acme, &format!("update e_calendar_event set meeting_link = 'https://acme.test/meet/event/{event}' where tenant_id = $1 and id = '{event}'")).await;
+    let mail = |n: i64| {
+        format!(
+            "select content from e_communication where tenant_id = $1 and reference_id = '{event}' and recipients = 'guest@partner.test' \
+             order by created_at desc, id desc offset {n} limit 1"
+        )
+    };
+    let first: String = t.scalar(t.acme, &mail(0)).await;
+    assert!(!first.contains("Dial in"), "{first}");
+    ferrum_app_comms::phone_upkeep(&t.k, t.acme).await.unwrap();
+    t.jobs().await;
+    let room = format!("{}-event-{}", t.acme.simple(), event.simple());
+    let pin: String = t.scalar(t.acme, &format!("select pin from comms_dialin where tenant_id = $1 and room = '{room}' and rule_id is not null")).await;
+    let number: String = t.scalar(t.acme, "select number from e_phone_line where tenant_id = $1 and purpose = 'Meetings'").await;
+    let again: String = t.scalar(t.acme, &mail(0)).await;
+    assert!(again.contains(&format!("Dial in: {number} PIN {pin}#")), "{again}");
 }
 
 fn site(t: &T, who: &ferrum_kernel::Ctx, path: &str) -> ferrum_kernel::SiteRequest {

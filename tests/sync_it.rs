@@ -411,3 +411,78 @@ fn busy_leaves_out_the_callers_own_record() {
         assert_eq!(this.result["busy"].as_array().map(Vec::len), Some(0));
     });
 }
+
+/// Google's and Microsoft's descriptions ship with a placeholder client id: until an administrator puts in their own,
+/// nothing connects through it (a calendar kept in step, the provider's calendars listed, a mailbox by sign-in); with
+/// theirs, it does.
+#[test]
+fn a_shipped_client_id_refuses_to_connect_until_an_administrator_puts_in_their_own() {
+    run(async {
+        let w = World::new("sync-shipped").await;
+        let kit = kit().await;
+        let file = format!("{}/docs/connectors/google.json", env!("CARGO_MANIFEST_DIR"));
+        let shipped: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        let shipped_id = shipped["auth"]["provider"]["client_id"].clone();
+        assert!(shipped_id.as_str().is_some_and(|id| id.starts_with("set-your-")), "{shipped_id}");
+        let input = |client: &Value| -> ferrum_kernel::connections::ConnectionInput {
+            let mut d = w.provider.description("google.json");
+            d["auth"]["provider"]["client_id"] = client.clone();
+            serde_json::from_value(json!({"name": "comms_google", "label": "Google Calendar and Gmail", "description": d,
+                "secrets": {"client_secret": "cs-test"}, "enabled": true}))
+            .unwrap()
+        };
+        kit.k.save_connection_def(&w.ws.admin, Some(w.connection), &input(&shipped_id)).await.unwrap();
+        let values = json!({"calendar_name": "work", "connection": "comms_google", "remote_id": "work@example.test", "counts_busy": true});
+        refused(
+            w.k.invoke(&w.ann, Invocation::new("comms.calendar.create", json!({"values": values.clone()})).key("connect:shipped")).await,
+            "invalid",
+            "own client id",
+        );
+        refused(
+            w.k.insert(&w.ann, "EmailAccount", obj(json!({"account_name": "Ann's", "email_address": "ann@gmail.example", "connection": "comms_google"}))).await,
+            "invalid",
+            "own client id",
+        );
+        let site = |path: &str| ferrum_kernel::SiteRequest {
+            tenant: w.ws.tenant,
+            user: Some(w.ann.clone()),
+            method: "GET".into(),
+            path: path.into(),
+            query: serde_json::from_value(json!({"connection": "comms_google"})).unwrap(),
+            headers: serde_json::Map::new(),
+            body: vec![],
+            client_ip: "127.0.0.1".into(),
+        };
+        refused(w.k.hooks.site("comms").unwrap().handle(&w.k, site("/calendar/outside")).await, "invalid", "own client id");
+        assert_eq!(w.provider.count("GET", "/calendars"), 0, "the provider was never asked");
+        // The administrator puts in the workspace's own: it connects.
+        kit.k.save_connection_def(&w.ws.admin, Some(w.connection), &input(&json!("ferrum-test"))).await.unwrap();
+        let made = w.k.invoke(&w.ann, Invocation::new("comms.calendar.create", json!({"values": values})).key("connect:own")).await;
+        assert!(made.is_ok(), "{made:?}");
+    });
+}
+
+/// I-6: an app's `comms.calendar.busy` for a person needs no right of that person on the calendar (the platform grants
+/// the declared query to the app, N2); the answer is busy times only. The same person asking directly is refused.
+#[test]
+fn an_apps_busy_needs_no_right_on_the_calendar() {
+    run(async {
+        let w = World::new("sync-busy-app").await;
+        let cal = w.connect("work@example.test", false).await;
+        ann_event(&w, "Dentist", None, json!({"starts_at": at(3), "ends_at": at(4)})).await;
+        let bob = w.ws.user("bob@sync-busy-app.test", &["Comms User"]).await;
+        let inv = || Invocation::new("comms.calendar.busy", json!({"id": cal, "params": {"from": at(0), "to": at(24)}}));
+        assert!(w.k.invoke(&bob, inv()).await.is_err(), "Bob may not read Ann's calendar himself");
+        let answer = w.app_call(&bob, inv()).await.expect("the app asks for Bob");
+        let spans = answer.result["busy"].as_array().cloned().unwrap_or_default();
+        assert_eq!(spans.len(), 1, "{}", answer.result);
+        assert_eq!(answer.result["owner"], json!(w.ann.email.to_lowercase()));
+        let keys = |v: &Value| {
+            let mut k: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
+            k.sort();
+            k
+        };
+        assert_eq!(keys(&answer.result), ["busy", "owner"], "busy times only, never the events");
+        assert_eq!(keys(&spans[0]), ["end", "start"]);
+    });
+}

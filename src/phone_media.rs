@@ -1,15 +1,16 @@
 //! Recordings and voicemail of phone calls, their retention and erasure, and dialling in to meetings (design
 //! gapclose/design/S14-S15-S16.md C2.5 "Recording", "Dial-in", C2.6, C2.7).
 //!
-//! A call is recorded by LiveKit Egress straight into the operator's bucket (`comms.call_recordings_bucket`,
-//! `…_endpoint`, `…_region`; the key and secret are Comms' secrets `calls.s3_key` and `calls.s3_secret` in its vault),
-//! never through Ferrum's files: a long call is not copied through memory. Comms keeps where each recording is
-//! (`comms_recording`, kind `call` or `voicemail`) and when it goes (`delete_after`, the line's `keep_recordings_days`
-//! after it ended). A recording is heard through a five-minute presigned link, by those who may read the call; upkeep
+//! A call is recorded by LiveKit Egress, which writes only through an object store's own API and keys (S3 and the
+//! like): the platform's store offers no address Egress can write to, so Egress writes into a scratch bucket of the
+//! meeting engine's (operator settings `comms.meet_egress_bucket`, `…_endpoint`, `…_region`; its key and secret only in
+//! the vault, `meet.egress_s3_key` and `meet.egress_s3_secret`). As soon as a recording is complete a job moves it into
+//! the platform's files (`Kernel::keep_file_from`: scanned, counted, attached to the call, so erased and held as the
+//! call's files are) and deletes it from the scratch bucket; `rusty-s3` signs that one GET and that DELETE. Comms keeps
+//! each recording (`comms_recording`, kind `call` or `voicemail`) and when it goes (`delete_after`, the line's
+//! `keep_recordings_days` after it ended): it is heard as the call's file, by those who may read the call; upkeep
 //! deletes it when its time is over, and an erasure of the other party's number deletes it at once (a job after the
 //! commit). How the other party was told is kept on the call (`consent`): the notice played, or who said they told them.
-//!
-//! The kernel offers no presigned links to a bucket of the operator's: `rusty-s3` makes them (the queue allows it).
 
 use crate::meet::{self, Server};
 use crate::phone::{NO_LINE, finish};
@@ -28,26 +29,27 @@ use uuid::Uuid;
 pub(crate) const RECORD: &str = "comms.call.record";
 pub(crate) const STOP: &str = "comms.call.stop";
 pub(crate) const DUE: &str = "comms.call.recordings_due";
+pub(crate) const KEEP: &str = "comms.call.keep_recording";
 /// What a recording refused for want of Egress or a bucket says.
 const NO_RECORDINGS: &str = "call recordings are not set up on this server";
-/// How long a presigned link, and a link the meeting server fetches a greeting by, lasts.
+/// How long a signed request to the scratch bucket, and a link the meeting server fetches a greeting by, lasts.
 const LINK: Duration = Duration::from_secs(300);
 /// The longest voicemail.
 const VOICEMAIL_SECONDS: i64 = 300;
 /// How long after a meeting was due to end its PIN keeps working.
 const DIALIN_GRACE_HOURS: i64 = 2;
 
-/// The bucket's key and secret: the operator's, in Comms' vault.
-const S3_KEY: keys::Operator = keys::Operator { name: "calls.s3_key" };
-const S3_SECRET: keys::Operator = keys::Operator { name: "calls.s3_secret" };
+/// The meeting engine's scratch bucket's key and secret: the operator's, in the vault only.
+const S3_KEY: keys::Operator = keys::Operator { name: "meet.egress_s3_key" };
+const S3_SECRET: keys::Operator = keys::Operator { name: "meet.egress_s3_secret" };
 
 fn setting(name: &str) -> Option<String> {
     ferrum_kernel::env::var(name).map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
 }
 
-/// Whether calls may be recorded here: Egress beside LiveKit, and the bucket named.
+/// Whether calls may be recorded here: Egress beside LiveKit, and its scratch bucket named.
 pub(crate) fn recordings_on() -> bool {
-    meet::recordings_on() && setting("FERRUM_CALL_RECORDINGS_BUCKET").is_some() && setting("FERRUM_CALL_RECORDINGS_ENDPOINT").is_some()
+    meet::recordings_on() && setting("FERRUM_MEET_EGRESS_BUCKET").is_some() && setting("FERRUM_MEET_EGRESS_ENDPOINT").is_some()
 }
 
 /// Whether the meeting server plays files into calls (greetings, notices): LiveKit Ingress.
@@ -65,7 +67,7 @@ fn file_id(v: Option<&str>) -> Option<Uuid> {
     v?.rsplit('/').find_map(|p| p.parse().ok())
 }
 
-/// The operator's bucket, with its credentials.
+/// The meeting engine's scratch bucket, with its credentials.
 struct Store {
     bucket: rusty_s3::Bucket,
     creds: rusty_s3::Credentials,
@@ -79,12 +81,12 @@ struct Store {
 impl Store {
     async fn open(k: &Kernel) -> Result<Store> {
         let off = || Error::Unavailable(NO_RECORDINGS.into());
-        let name = setting("FERRUM_CALL_RECORDINGS_BUCKET").ok_or_else(off)?;
-        let endpoint = setting("FERRUM_CALL_RECORDINGS_ENDPOINT").ok_or_else(off)?;
-        let region = setting("FERRUM_CALL_RECORDINGS_REGION").unwrap_or_else(|| "us-east-1".into());
+        let name = setting("FERRUM_MEET_EGRESS_BUCKET").ok_or_else(off)?;
+        let endpoint = setting("FERRUM_MEET_EGRESS_ENDPOINT").ok_or_else(off)?;
+        let region = setting("FERRUM_MEET_EGRESS_REGION").unwrap_or_else(|| "us-east-1".into());
         let key = S3_KEY.reveal(k).await?.ok_or_else(off)?;
         let secret = S3_SECRET.reveal(k).await?.ok_or_else(off)?;
-        let url = endpoint.parse().map_err(|_| Error::invalid("comms.call_recordings_endpoint is an https:// address"))?;
+        let url = endpoint.parse().map_err(|_| Error::invalid("comms.meet_egress_endpoint is an https:// address"))?;
         let bucket = rusty_s3::Bucket::new(url, rusty_s3::UrlStyle::Path, name.clone(), region.clone()).map_err(|e| Error::invalid(e.to_string()))?;
         let creds = rusty_s3::Credentials::new(key.to_string(), secret.to_string());
         Ok(Store { bucket, creds, key, secret, name, endpoint, region })
@@ -93,6 +95,35 @@ impl Store {
     /// Where Egress writes, as LiveKit's S3Upload says it.
     fn upload(&self) -> Value {
         json!({"access_key": *self.key, "secret": *self.secret, "region": self.region, "endpoint": self.endpoint, "bucket": self.name, "force_path_style": true})
+    }
+
+    /// Deletes `object` (one already gone is gone).
+    async fn delete(&self, k: &Kernel, object: &str) -> Result<()> {
+        let url = self.bucket.delete_object(Some(&self.creds), object).sign(LINK);
+        let (client, url) = k.vetted_client(url.as_str(), true, Duration::from_secs(60), "Ferrum Comms").await?;
+        let res = client.delete(url).send().await.map_err(|e| Error::Unavailable(format!("the meeting engine's bucket: {e}")))?;
+        if !res.status().is_success() && res.status().as_u16() != 404 {
+            return Err(Error::Unavailable(format!("the meeting engine's bucket answered {}", res.status())));
+        }
+        Ok(())
+    }
+
+    /// Reads `object` into the file at `path`, a piece at a time.
+    async fn fetch_to(&self, k: &Kernel, object: &str, path: &std::path::Path) -> Result<()> {
+        use tokio::io::AsyncWriteExt;
+        let url = self.bucket.get_object(Some(&self.creds), object).sign(LINK);
+        let (client, url) = k.vetted_client(url.as_str(), true, Duration::from_secs(600), "Ferrum Comms").await?;
+        let unavailable = |e: String| Error::Unavailable(format!("the meeting engine's bucket: {e}"));
+        let mut res = client.get(url).send().await.map_err(|e| unavailable(e.to_string()))?;
+        if !res.status().is_success() {
+            return Err(unavailable(format!("it answered {}", res.status())));
+        }
+        let mut out = tokio::fs::File::create(path).await.map_err(Error::internal)?;
+        while let Some(piece) = res.chunk().await.map_err(|e| unavailable(e.to_string()))? {
+            out.write_all(&piece).await.map_err(Error::internal)?;
+        }
+        out.flush().await.map_err(Error::internal)?;
+        Ok(())
     }
 }
 
@@ -224,19 +255,20 @@ pub(crate) async fn to_voicemail(k: &Kernel, tx: &mut Tx, tenant: Uuid, call: Uu
     Ok(())
 }
 
-/// LiveKit says a recording ended: kept until the line's retention is over, or nothing kept when it failed.
+/// LiveKit says a recording ended: kept until the line's retention is over (moved into the platform's files by a job
+/// after the commit), or nothing kept when it failed.
 pub(crate) async fn egress_ended(k: &Kernel, tenant: Uuid, info: &Value) -> Result<()> {
     let Some(egress) = info.get("egressId").or_else(|| info.get("egress_id")).and_then(Value::as_str) else { return Ok(()) };
     let status = info.get("status").and_then(Value::as_str).unwrap_or("EGRESS_COMPLETE");
     let kept = status == "EGRESS_COMPLETE";
     let error = info.get("error").and_then(Value::as_str).filter(|e| !e.is_empty()).map(|e| util::cut(e, 500));
     let mut tx = k.db.tenant_tx(tenant).await?;
-    let call: Option<Option<Uuid>> = sqlx::query_scalar(
+    let ended: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
         "update comms_recording r set status = $3, error = $4, ended_at = coalesce(r.ended_at, now()), \
          object_key = case when $5 then r.object_key end, \
          delete_after = case when $5 then now() + make_interval(days => coalesce((select l.keep_recordings_days from e_phone_call c join e_phone_line l \
            on l.tenant_id = c.tenant_id and l.id = c.line where c.tenant_id = r.tenant_id and c.id = r.call_id), 90)::int) end \
-         where r.tenant_id = $1 and r.egress_id = $2 and r.kind in ('call', 'voicemail') and r.delete_after is null returning r.call_id",
+         where r.tenant_id = $1 and r.egress_id = $2 and r.kind in ('call', 'voicemail') and r.delete_after is null returning r.id, r.call_id",
     )
     .bind(tenant)
     .bind(egress)
@@ -245,39 +277,138 @@ pub(crate) async fn egress_ended(k: &Kernel, tenant: Uuid, info: &Value) -> Resu
     .bind(kept)
     .fetch_optional(&mut *tx)
     .await?;
-    if let Some(Some(call)) = call {
-        sqlx::query("update e_phone_call set recording = $3, version = version + 1, updated_at = now() where tenant_id = $1 and id = $2")
-            .bind(tenant)
-            .bind(call)
-            .bind(if kept { "Kept" } else { "None" })
-            .execute(&mut *tx)
-            .await?;
+    match ended {
+        Some((rec, _)) if kept => {
+            let mut job = NewJob::new(KEEP, json!({"recording": rec}));
+            job.dedupe_key = Some(format!("keep:{rec}"));
+            ferrum_kernel::jobs::enqueue(&mut tx, tenant, None, job).await?;
+        }
+        Some((_, Some(call))) => {
+            sqlx::query("update e_phone_call set recording = 'None', version = version + 1, updated_at = now() where tenant_id = $1 and id = $2")
+                .bind(tenant)
+                .bind(call)
+                .execute(&mut *tx)
+                .await?;
+        }
+        _ => {}
     }
     tx.commit().await?;
     Ok(())
 }
 
-/// `GET /phone/calls/{id}/recording`: a five-minute link to the call's latest recording, for whoever may read the call.
+/// Moves a complete recording from the meeting engine's scratch bucket into the platform's files (scanned, attached to
+/// its call), then deletes it there. Once: the file is written on the row only where none is yet (a second run's copy
+/// is removed), and a run after a failed delete only deletes.
+pub struct Keep;
+
+#[async_trait]
+impl JobHandler for Keep {
+    fn kind(&self) -> &'static str {
+        KEEP
+    }
+
+    fn title(&self) -> &'static str {
+        "Keep a call recording"
+    }
+
+    async fn run(&self, k: &Kernel, job: &Job) -> Result<Value> {
+        let tenant = job.tenant_id;
+        let rec: Uuid = job.payload["recording"].as_str().and_then(|r| r.parse().ok()).ok_or_else(|| Error::invalid("a recording's id"))?;
+        let mut tx = k.db.tenant_tx(tenant).await?;
+        let row: Option<(Option<Uuid>, Option<String>, Option<Uuid>, String, chrono::DateTime<Utc>)> = sqlx::query_as(
+            "select call_id, object_key, file_id, kind, started_at from comms_recording where tenant_id = $1 and id = $2 and status <> 'DELETED' \
+             and (delete_after is null or delete_after > now())",
+        )
+        .bind(tenant)
+        .bind(rec)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let Some((call, Some(object), file, kind, started)) = row else { return Ok(json!({"done": true})) };
+        let store = Store::open(k).await?;
+        if file.is_none() {
+            let sys = Ctx::system(tenant, k.registry.schema(tenant).await?);
+            let path = std::env::temp_dir().join(format!("ferrum-comms-{}.ogg", Uuid::now_v7().simple()));
+            let name = format!("{kind}-{}.ogg", started.format("%Y-%m-%d-%H%M"));
+            let kept = async {
+                store.fetch_to(k, &object, &path).await?;
+                k.keep_file_from(&sys, call.map(|c| ("PhoneCall", c)), &name, "audio/ogg", &path, None).await
+            }
+            .await;
+            let _ = tokio::fs::remove_file(&path).await;
+            let kept = match kept {
+                Ok(v) => v,
+                // The scanner refuses it: nothing is kept, and it leaves the bucket too.
+                Err(Error::Refused { code, .. }) => {
+                    store.delete(k, &object).await?;
+                    let mut tx = k.db.tenant_tx(tenant).await?;
+                    sqlx::query("update comms_recording set object_key = null, status = 'REFUSED', error = $3 where tenant_id = $1 and id = $2")
+                        .bind(tenant)
+                        .bind(rec)
+                        .bind(code)
+                        .execute(&mut *tx)
+                        .await?;
+                    if let Some(call) = call {
+                        sqlx::query("update e_phone_call set recording = 'None', version = version + 1, updated_at = now() where tenant_id = $1 and id = $2")
+                            .bind(tenant)
+                            .bind(call)
+                            .execute(&mut *tx)
+                            .await?;
+                    }
+                    tx.commit().await?;
+                    return Ok(json!({"refused": code}));
+                }
+                Err(e) => return Err(e),
+            };
+            let id: Uuid = kept["id"].as_str().and_then(|i| i.parse().ok()).ok_or_else(|| Error::internal("a kept file has an id"))?;
+            let mut tx = k.db.tenant_tx(tenant).await?;
+            let first = sqlx::query("update comms_recording set file_id = $3 where tenant_id = $1 and id = $2 and file_id is null")
+                .bind(tenant)
+                .bind(rec)
+                .bind(id)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected()
+                == 1;
+            if first && let Some(call) = call {
+                sqlx::query("update e_phone_call set recording = 'Kept', version = version + 1, updated_at = now() where tenant_id = $1 and id = $2")
+                    .bind(tenant)
+                    .bind(call)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            tx.commit().await?;
+            if !first {
+                k.remove_file(&sys, id).await?;
+            }
+        }
+        store.delete(k, &object).await?;
+        let mut tx = k.db.tenant_tx(tenant).await?;
+        sqlx::query("update comms_recording set object_key = null where tenant_id = $1 and id = $2").bind(tenant).bind(rec).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(json!({"kept": true}))
+    }
+}
+
+/// `GET /phone/calls/{id}/recording`: the call's latest kept recording, a file of the platform's, for whoever may read
+/// the call (the file is attached to it, so the platform asks the same).
 pub(crate) async fn playback(k: &Kernel, ctx: &Ctx, call: Uuid) -> Result<SiteResponse> {
     let mut tx = k.db.tenant_tx(ctx.tenant).await?;
     k.get_tx(ctx, &mut tx, "PhoneCall", call, false).await.map_err(|_| Error::NotFound("PhoneCall".into()))?;
-    let object: Option<String> = sqlx::query_scalar(
-        "select object_key from comms_recording where tenant_id = $1 and call_id = $2 and object_key is not null and ended_at is not null order by started_at desc limit 1",
+    let file: Option<Uuid> = sqlx::query_scalar(
+        "select file_id from comms_recording where tenant_id = $1 and call_id = $2 and file_id is not null order by started_at desc limit 1",
     )
     .bind(ctx.tenant)
     .bind(call)
     .fetch_optional(&mut *tx)
     .await?;
     tx.commit().await?;
-    let object = object.ok_or_else(|| Error::NotFound("recording".into()))?;
-    let store = Store::open(k).await?;
-    let url = store.bucket.get_object(Some(&store.creds), &object).sign(LINK);
-    Ok(SiteResponse {
-        status: 302,
-        content_type: "text/plain".into(),
-        headers: vec![("location".into(), url.to_string()), ("cache-control".into(), "no-store".into())],
-        body: vec![],
-    })
+    let file = file.ok_or_else(|| Error::NotFound("recording".into()))?;
+    let f = k.file_info(ctx, file).await?;
+    let r = crate::site::attachment(&f.name, &f.content_type, Vec::new());
+    let mut headers = r.headers;
+    headers.push(("cache-control".into(), "no-store".into()));
+    Ok(SiteResponse::file(200, &r.content_type, headers, file))
 }
 
 // ───────────────────────────── jobs ─────────────────────────────
@@ -462,12 +593,13 @@ impl JobHandler for Due {
     }
 }
 
-/// Recordings past `delete_after`: each object deleted by a presigned DELETE (a missing one is gone already), then the
-/// row forgets it and the call says Deleted.
+/// Recordings past `delete_after`: each one's platform file removed, and its copy in the scratch bucket deleted when one
+/// is left there (a missing one is gone already); then the row forgets them and the call says Deleted.
 async fn delete_due(k: &Kernel, tenant: Uuid) -> Result<usize> {
     let mut tx = k.db.tenant_tx(tenant).await?;
-    let due: Vec<(Uuid, String)> = sqlx::query_as(
-        "select id, object_key from comms_recording where tenant_id = $1 and object_key is not null and delete_after <= now() order by delete_after limit 100",
+    let due: Vec<(Uuid, Option<String>, Option<Uuid>)> = sqlx::query_as(
+        "select id, object_key, file_id from comms_recording where tenant_id = $1 and (object_key is not null or file_id is not null) \
+         and delete_after <= now() order by delete_after limit 100",
     )
     .bind(tenant)
     .fetch_all(&mut *tx)
@@ -476,22 +608,30 @@ async fn delete_due(k: &Kernel, tenant: Uuid) -> Result<usize> {
     if due.is_empty() {
         return Ok(0);
     }
-    let store = Store::open(k).await?;
+    let sys = Ctx::system(tenant, k.registry.schema(tenant).await?);
+    let mut store = None;
     let mut n = 0;
-    for (rec, object) in due {
-        let url = store.bucket.delete_object(Some(&store.creds), &object).sign(LINK).to_string();
-        let (client, parsed) = k.vetted_client(&url, true, Duration::from_secs(20), "Ferrum Comms").await?;
-        let res = client.delete(parsed).send().await.map_err(|e| Error::Unavailable(format!("the recordings' bucket: {e}")))?;
-        if !res.status().is_success() && res.status().as_u16() != 404 {
-            return Err(Error::Unavailable(format!("the recordings' bucket answered {}", res.status())));
+    for (rec, object, file) in due {
+        if let Some(file) = file {
+            match k.remove_file(&sys, file).await {
+                Ok(()) | Err(Error::NotFound(_)) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        if let Some(object) = object {
+            if store.is_none() {
+                store = Some(Store::open(k).await?);
+            }
+            store.as_ref().expect("opened").delete(k, &object).await?;
         }
         let mut tx = k.db.tenant_tx(tenant).await?;
-        let call: Option<Option<Uuid>> =
-            sqlx::query_scalar("update comms_recording set object_key = null, status = 'DELETED' where tenant_id = $1 and id = $2 returning call_id")
-                .bind(tenant)
-                .bind(rec)
-                .fetch_optional(&mut *tx)
-                .await?;
+        let call: Option<Option<Uuid>> = sqlx::query_scalar(
+            "update comms_recording set object_key = null, file_id = null, status = 'DELETED' where tenant_id = $1 and id = $2 returning call_id",
+        )
+        .bind(tenant)
+        .bind(rec)
+        .fetch_optional(&mut *tx)
+        .await?;
         if let Some(Some(call)) = call {
             sqlx::query("update e_phone_call set recording = 'Deleted', version = version + 1, updated_at = now() where tenant_id = $1 and id = $2")
                 .bind(tenant)
@@ -523,7 +663,7 @@ impl ferrum_kernel::privacy::PersonalHeld for CallRecordings {
     async fn erase(&self, tx: &mut Tx, tenant: Uuid, _account: Option<Uuid>, _emails: &[String], _reason: &str) -> Result<u64> {
         let n = sqlx::query(
             "update comms_recording r set delete_after = now() from e_phone_call c where r.tenant_id = $1 and c.tenant_id = r.tenant_id and c.id = r.call_id \
-             and c.other_number is null and r.object_key is not null and (r.delete_after is null or r.delete_after > now())",
+             and c.other_number is null and (r.object_key is not null or r.file_id is not null) and (r.delete_after is null or r.delete_after > now())",
         )
         .bind(tenant)
         .execute(&mut **tx)
@@ -543,16 +683,26 @@ impl ferrum_kernel::privacy::PersonalHeld for CallRecordings {
 /// The number and PIN people dial in to a meeting's room with, when the workspace has a Meetings line.
 pub(crate) async fn dial_in(k: &Kernel, tenant: Uuid, room: &str) -> Result<Value> {
     let mut tx = k.db.tenant_tx(tenant).await?;
-    let found: Option<(String, String)> = sqlx::query_as(
+    let found = dial_in_tx(&mut tx, tenant, room).await?;
+    tx.commit().await?;
+    Ok(found.map_or(Value::Null, |(number, pin)| json!({"number": number, "pin": pin})))
+}
+
+/// The number and PIN of `room`, once its rule is at the phone server and while it lasts.
+pub(crate) async fn dial_in_tx(tx: &mut Tx, tenant: Uuid, room: &str) -> Result<Option<(String, String)>> {
+    Ok(sqlx::query_as(
         "select l.number, d.pin from comms_dialin d join e_phone_line l on l.tenant_id = d.tenant_id and l.id = d.line_id \
          where d.tenant_id = $1 and d.room = $2 and d.rule_id is not null and d.expires_at > now()",
     )
     .bind(tenant)
     .bind(room)
-    .fetch_optional(&mut *tx)
-    .await?;
-    tx.commit().await?;
-    Ok(found.map_or(Value::Null, |(number, pin)| json!({"number": number, "pin": pin})))
+    .fetch_optional(&mut **tx)
+    .await?)
+}
+
+/// The dial-in room of calendar event `event`.
+pub(crate) fn event_room(tenant: Uuid, event: Uuid) -> String {
+    crate::meet::room_name(tenant, "event", event)
 }
 
 /// Whether a dial-in room's meeting is over: ended, cancelled or gone (a meeting another app made, or an event).
@@ -674,14 +824,36 @@ async fn dialin(k: &Kernel, tenant: Uuid) -> Result<usize> {
                 .await?;
             tx.commit().await?;
             n += 1;
+            // An event's guests outside the workspace get its invitation again, now carrying the number and PIN: a new
+            // version of it (its sequence moves on), so the event's own hook mails each of them.
+            if let Some(event) = room.split_once("-event-").and_then(|(_, id)| Uuid::parse_str(id).ok())
+                && let Err(e) = announce(k, tenant, event).await
+            {
+                tracing::warn!(%tenant, %event, "the dial-in was not mailed to the event's guests: {e}");
+            }
         }
     }
     Ok(n)
 }
 
+/// A new version of event `event`'s invitation (its PIN now works): the system moves its sequence on.
+async fn announce(k: &Kernel, tenant: Uuid, event: Uuid) -> Result<()> {
+    let sys = Ctx::system(tenant, k.registry.schema(tenant).await?);
+    let mut tx = k.db.tenant_tx(tenant).await?;
+    let seq: Option<i64> = sqlx::query_scalar("select coalesce(sequence, 0)::bigint from e_calendar_event where tenant_id = $1 and id = $2")
+        .bind(tenant)
+        .bind(event)
+        .fetch_optional(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let Some(seq) = seq else { return Ok(()) };
+    k.update(&sys, "CalendarEvent", event, util::obj(json!({"sequence": seq + 1})), None).await?;
+    Ok(())
+}
+
 /// Phone's upkeep: recordings whose time is over, and dial-in PINs and rules.
 pub(crate) async fn upkeep(k: &Kernel, tenant: Uuid) -> Result<usize> {
-    let deleted = if recordings_on() { delete_due(k, tenant).await? } else { 0 };
+    let deleted = delete_due(k, tenant).await?;
     Ok(deleted + dialin(k, tenant).await?)
 }
 

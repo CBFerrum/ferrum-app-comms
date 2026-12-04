@@ -134,6 +134,25 @@ impl Stand {
     }
 }
 
+/// The platform's object storage, in memory (recordings become its files).
+#[derive(Default)]
+struct MemStore(Mutex<std::collections::HashMap<String, Vec<u8>>>);
+
+#[async_trait::async_trait]
+impl ferrum_kernel::files::FileStore for MemStore {
+    async fn put(&self, key: &str, data: &[u8]) -> ferrum_kernel::Result<()> {
+        self.0.lock().unwrap().insert(key.to_string(), data.to_vec());
+        Ok(())
+    }
+    async fn get(&self, key: &str) -> ferrum_kernel::Result<Vec<u8>> {
+        self.0.lock().unwrap().get(key).cloned().ok_or_else(|| Error::NotFound("object".into()))
+    }
+    async fn delete(&self, key: &str) -> ferrum_kernel::Result<()> {
+        self.0.lock().unwrap().remove(key);
+        Ok(())
+    }
+}
+
 // ───────────────────────────── harness ─────────────────────────────
 
 pub struct T {
@@ -245,6 +264,7 @@ async fn scenario() {
     hooks.own("comms", &ferrum_app_comms::packages().unwrap().iter().map(|p| p.name().to_string()).collect::<Vec<_>>());
     let settings = KernelSettings { connection_hosts: vec!["127.0.0.1".into()], hooks_url: Some("https://hooks.acme.test".into()), ..Default::default() };
     let k = Kernel::boot(db, Catalog::from_packages(packages).expect("catalog"), hooks, settings, None).await.expect("boot");
+    k.set_file_store(Arc::new(MemStore::default()));
     let vault = vault.expect("Comms' handle");
 
     let lk = Stand::start().await;

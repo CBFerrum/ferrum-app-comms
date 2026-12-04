@@ -109,6 +109,7 @@ pub fn register(hooks: &mut HookRegistry) {
     hooks.add_job_handler(Arc::new(phone_media::Record));
     hooks.add_job_handler(Arc::new(phone_media::Stop));
     hooks.add_job_handler(Arc::new(phone_media::Due));
+    hooks.add_job_handler(Arc::new(phone_media::Keep));
     hooks.add_personal_held(Arc::new(phone_media::CallRecordings));
     // The programs beside the server whose files Comms renders as they start (`ferrum task render service:<name>`).
     hooks.add_companion("meet", Arc::new(meet::Service));
@@ -283,9 +284,9 @@ mod tests {
                 ("FERRUM_MEET_REDIS", "live", None),
                 ("FERRUM_SIP_ENABLED", "live", None),
                 ("FERRUM_MEET_INGRESS", "live", None),
-                ("FERRUM_CALL_RECORDINGS_BUCKET", "live", None),
-                ("FERRUM_CALL_RECORDINGS_ENDPOINT", "live", None),
-                ("FERRUM_CALL_RECORDINGS_REGION", "live", None),
+                ("FERRUM_MEET_EGRESS_BUCKET", "live", None),
+                ("FERRUM_MEET_EGRESS_ENDPOINT", "live", None),
+                ("FERRUM_MEET_EGRESS_REGION", "live", None),
             ]
         );
         let defaults: Vec<_> = m.operator_settings.iter().filter(|s| !s.default.is_empty()).map(|s| (s.key.as_str(), s.default.as_str())).collect();

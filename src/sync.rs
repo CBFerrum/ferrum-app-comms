@@ -52,12 +52,26 @@ pub(crate) async fn meta_of(k: &Kernel, tenant: Uuid, connection: &str) -> Resul
     if c["enabled"] != json!(true) {
         return Err(Error::field("connection", "that connection is switched off"));
     }
+    shipped_client(&c["description"])?;
     let lists = c["description"]["apps"].as_array().is_some_and(|a| a.iter().any(|x| x == "comms"));
     let meta = c["description"].pointer("/meta/comms").cloned().unwrap_or(Value::Null);
     if !lists || ["calendars", "changes", "event"].iter().any(|k| !meta[*k].is_object()) {
         return Err(Error::field("connection", "that connection does not describe calendars for Comms"));
     }
     Ok(meta)
+}
+
+/// The words a connection still holding the client id it shipped with is refused in.
+pub(crate) const SHIPPED_CLIENT: &str = "an administrator must put in the workspace's own client id at the provider first";
+
+/// Refuses a description whose client id is still the placeholder Comms ships (`set-your-…`): nobody connects through
+/// it until an administrator has put in their own (Google's and Microsoft's descriptions are offered switched off).
+pub(crate) fn shipped_client(description: &Value) -> Result<()> {
+    let id = description.pointer("/auth/provider/client_id").and_then(Value::as_str).unwrap_or_default();
+    if id.trim().starts_with("set-your-") {
+        return Err(Error::field("connection", SHIPPED_CLIENT));
+    }
+    Ok(())
 }
 
 /// What `meta[key]` points at in `v`, when it is there and not null.

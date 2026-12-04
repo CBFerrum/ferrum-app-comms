@@ -5,6 +5,10 @@
 Database change: phone trunks, lines and calls (`sql/008_phone.sql`). The package `comms` is 0.17.0.
 Items S14-14 (a workspace's phone lines: calls come in, ring, are answered and are placed; event `comms.call_finished`),
 S14-15 (recordings, voicemail, retention, erasure, dialling in to a meeting) and S14-16 (the phone screens).
+A call recording or voicemail is written by LiveKit Egress into the meeting engine's scratch bucket (operator settings
+`comms.meet_egress_bucket`, `…_endpoint`, `…_region`; keys only in the vault) and moved into Ferrum's files as soon as it
+is complete. A dial-in PIN is sent to an event's outside guests in its invitation once it works. Google's and Microsoft's
+descriptions refuse to connect until an administrator has put in the workspace's own client id.
 
 ## 0.39.0
 
