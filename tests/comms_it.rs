@@ -1528,8 +1528,12 @@ BEGIN:VEVENT\r\nUID:ext-2@example.com\r\nSUMMARY:Holiday\r\nDTSTART;VALUE=DATE:2
     // vault's), plainly. Nothing is kept another way.
     {
         let db = Db::connect(DbConfig { url: db_url(), max_connections: 4, ..Default::default() }).await.expect("connect");
-        let closed = Kernel::boot(db, catalog(), HookRegistry::default(), KernelSettings::default(), None).await.expect("it starts with the vault closed");
-        let site = k.hooks.site("comms").expect("comms site").clone();
+        // Comms registered on it as the server does: the routes go through its gate to Comms' own handlers.
+        let mut hooks = HookRegistry::default();
+        hooks.app("comms", &[], ferrum_app_comms::register);
+        hooks.own("comms", &ferrum_app_comms::packages().unwrap().iter().map(|p| p.name().to_string()).collect::<Vec<_>>());
+        let closed = Kernel::boot(db, catalog(), hooks, KernelSettings::default(), None).await.expect("it starts with the vault closed");
+        let site = closed.hooks.site("comms").expect("comms site").clone();
         let on = |ctx: Option<&Ctx>, path: String, body: Value| {
             t.request(ctx, "POST", &path, &[], if body.is_null() { vec![] } else { body.to_string().into_bytes() }, "application/json")
         };

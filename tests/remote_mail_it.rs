@@ -143,13 +143,13 @@ fn sent_mail_goes_by_the_connection_with_its_headers() {
 #[test]
 fn routes_do_not_take_personal_mail() {
     run(async {
-        // A route makes another app's records (Comms' own are never a route's): ERP's customers here.
-        let w = World::with("mail-routes", &["comms", "booker", "erp"]).await;
+        // A route makes another app's records (Comms' own are never a route's): the shared contacts here.
+        let w = World::new("mail-routes").await;
         // A route takes mail to this address (as an app's would); a person's own mailbox is not the route's to take.
         mailbox(&w, false).await;
         let sys = Ctx::system(w.ws.tenant, w.k.registry.schema(w.ws.tenant).await.unwrap());
         let route =
-            json!({"channel": "Email", "address": "annfalse@gmail.example", "target_entity": "Customer", "operation": "create", "keep_in_mailbox": false});
+            json!({"channel": "Email", "address": "annfalse@gmail.example", "target_entity": "Contact", "operation": "create", "keep_in_mailbox": false});
         w.k.insert(&sys, "InboundRoute", obj(route)).await.expect("a route on the mailbox's address");
         w.provider.state.lock().unwrap().mail.push(("m1".into(), raw("route-1", "client@customer.example", "annfalse@gmail.example", "Personal")));
         round(&w).await;

@@ -1047,7 +1047,8 @@ pub(crate) fn why_not_send(acc: &Account) -> Option<String> {
     if !acc.enable_outgoing {
         return Some(format!("the email account {} does not send mail", acc.name));
     }
-    if acc.smtp.is_none() {
+    // A mailbox by sign-in sends through its owner's connection: it has no SMTP host of its own.
+    if acc.smtp.is_none() && acc.connection.is_none() {
         return Some(format!("the email account {} has no SMTP host", acc.name));
     }
     from_mailbox(acc).err()
