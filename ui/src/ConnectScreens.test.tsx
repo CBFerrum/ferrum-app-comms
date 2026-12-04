@@ -83,14 +83,14 @@ describe.each(SCREENS)("$path", (s) => {
   }, 60_000);
 
   it("shows the server's words when it fails", async () => {
-    answer = (p) => (p === s.list ? { status: 500, body: { error: { message: "the database is down" } } } : ok({}));
+    answer = (p) => (p === s.list ? { status: 500, body: { error: "internal", message: "the database is down" } } : ok({}));
     const host = await mount(s.path);
     await settle(() => host.textContent!.includes("Try again") || host.textContent!.includes("the database is down"));
     expect(host.textContent!.includes("Try again") || host.textContent!.includes("the database is down")).toBe(true);
   }, 60_000);
 
   it("says it is refused when the person may not", async () => {
-    answer = (p) => (p === s.list ? { status: 403, body: { error: { message: "you may not see these" } } } : ok({}));
+    answer = (p) => (p === s.list ? { status: 403, body: { error: "forbidden", message: "you may not see these" } } : ok({}));
     const host = await mount(s.path);
     await settle(() => host.textContent!.includes("you may not see these"));
     expect(host.textContent).toContain("you may not see these");
