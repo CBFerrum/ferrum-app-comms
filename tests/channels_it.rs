@@ -140,7 +140,8 @@ struct Setup {
 /// A workspace that took provider `p` up, pointed it at its stand-in, gave its secrets and turned it on.
 async fn setup(p: &P, slug: &str) -> Setup {
     let kit = kit().await;
-    let ws = kit.workspace(slug, &["comms"], Value::Null).await;
+    // A workspace's slug is lowercase letters, digits and hyphens.
+    let ws = kit.workspace(&slug.replace('_', "-"), &["comms"], Value::Null).await;
     let k = kit.k.clone();
     let template = json!({"key": "chtest.ping", "label": "Ping", "category": "operational", "values": ["word"],
                           "languages": {"en": {"text": {"text": "Ping {{ values.word }}"}, "chat": {"text": "Ping {{ values.word }}"}}}});

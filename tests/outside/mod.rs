@@ -35,7 +35,12 @@ pub async fn kit() -> &'static Kit {
         let booker = App { id: "booker", packages: booker_packages, register: |_| {}, reports: Vec::new };
         let apps = [app!("erp", ferrum_app_erp), app!("comms", ferrum_app_comms), booker];
         // The stand-in is on this machine: the operator names its host (FERRUM_CONNECTION_HOSTS).
-        let settings = KernelSettings { connection_hosts: vec!["127.0.0.1".into()], ..Default::default() };
+        let settings = KernelSettings {
+            connection_hosts: vec!["127.0.0.1".into()],
+            // A person's sign-in at a provider comes back to the server's public address.
+            public_url: Some("https://ferrum.test".into()),
+            ..Default::default()
+        };
         Kit::boot_with(&database("FERRUM_COMMS_SYNC_TEST_DATABASE_URL"), &apps, Vec::new(), settings).await
     })
     .await

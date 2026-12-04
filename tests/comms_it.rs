@@ -612,7 +612,10 @@ async fn scenario() {
     assert_eq!(leaks, 0, "the password never reaches the record, the audit trail or the outbox");
     let reread = k.get(mgr, "EmailAccount", account_id, false).await.unwrap();
     assert_eq!(reread["smtp_password"], json!(true));
-    refused(k.insert(alice, "EmailAccount", obj(json!({"account_name": "Mine", "email_address": "me@acme.test", "smtp_host": "x.test"}))).await, "forbidden");
+    // A Comms User makes only a mailbox read through their own sign-in (S2-C4), never one with a server of its own.
+    let mine = k.insert(alice, "EmailAccount", obj(json!({"account_name": "Mine", "email_address": "me@acme.test", "smtp_host": "x.test"}))).await;
+    assert!(format!("{mine:?}").contains("say which sign-in reads this mailbox"), "{mine:?}");
+    refused(mine, "invalid");
     refused(
         k.insert(
             mgr,

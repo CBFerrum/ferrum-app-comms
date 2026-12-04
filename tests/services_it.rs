@@ -149,6 +149,8 @@ async fn scenario(logs: Logs) {
         [
             ("mail".to_string(), "comms".to_string(), s(&["admin-secret"]), s(&["mail.admin_secret"]), false),
             ("meet".into(), "comms".into(), s(&["livekit.yaml"]), s(&["meet.secret"]), false),
+            // LiveKit SIP's file (S14-14): refused until phone lines are turned on (FERRUM_SIP_ENABLED).
+            ("sip".into(), "comms".into(), s(&["config.yaml"]), vec![], true),
         ]
     );
 

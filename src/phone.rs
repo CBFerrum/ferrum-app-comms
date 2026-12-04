@@ -481,7 +481,7 @@ impl JobHandler for Dial {
         let call: Uuid = job.payload["call"].as_str().and_then(|c| c.parse().ok()).ok_or_else(|| Error::invalid("a call's id"))?;
         let mut tx = k.db.tenant_tx(tenant).await?;
         let row: Option<(String, String, String, String, Option<String>)> = sqlx::query_as(
-            "select c.state, c.room, c.other_number, l.number, t.outbound_trunk_id from e_phone_call c \
+            "select c.state, c.room, c.other_number, l.line_number, t.outbound_trunk_id from e_phone_call c \
              join e_phone_line l on l.tenant_id = c.tenant_id and l.id = c.line join e_phone_trunk t on t.tenant_id = l.tenant_id and t.id = l.trunk \
              where c.tenant_id = $1 and c.id = $2",
         )
