@@ -39,6 +39,8 @@ pub async fn kit() -> &'static Kit {
             connection_hosts: vec!["127.0.0.1".into()],
             // A person's sign-in at a provider comes back to the server's public address.
             public_url: Some("https://ferrum.test".into()),
+            // The providers' stand-ins are on this machine, over plain http (message channels' addresses).
+            webhooks_allow_private: true,
             ..Default::default()
         };
         Kit::boot_with(&database("FERRUM_COMMS_SYNC_TEST_DATABASE_URL"), &apps, Vec::new(), settings).await
