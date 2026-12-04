@@ -367,7 +367,7 @@ async fn no_line_unavailable(t: &T) -> Uuid {
         .unwrap();
     let members = json!([{"user": "ana@acme.test", "answers": true, "calls_out": true}, {"user": "raj@acme.test", "answers": true, "calls_out": false}]);
     let line =
-        t.k.insert(&t.mgr, "PhoneLine", obj(json!({"number": LINE, "label": "Sales", "trunk": trunk["id"], "members": members, "enabled": true})))
+        t.k.insert(&t.mgr, "PhoneLine", obj(json!({"line_number": LINE, "label": "Sales", "trunk": trunk["id"], "members": members, "enabled": true})))
             .await
             .unwrap();
     let line = uid(&Value::Object(line));
@@ -409,7 +409,7 @@ async fn number_claimed_once_across_workspaces(t: &T) {
     let before = t.lk.saw("CreateSIPInboundTrunk").len();
     let trunk = t.k.insert(&t.beta_admin, "PhoneTrunk", obj(json!({"trunk_name": "Beta", "address": "sip.other.test", "enabled": true}))).await.unwrap();
     let trunk = uid(&Value::Object(trunk));
-    t.k.insert(&t.beta_admin, "PhoneLine", obj(json!({"number": "+44 (20) 7946-0000", "trunk": trunk, "enabled": true}))).await.unwrap();
+    t.k.insert(&t.beta_admin, "PhoneLine", obj(json!({"line_number": "+44 (20) 7946-0000", "trunk": trunk, "enabled": true}))).await.unwrap();
     t.k.run_action(&t.beta_admin, "PhoneTrunk", trunk, "sync", json!({})).await.unwrap();
     t.jobs().await;
     let (state, error): (String, String) = {

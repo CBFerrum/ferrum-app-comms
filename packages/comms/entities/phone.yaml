@@ -43,11 +43,11 @@
   label: Phone Line
   kind: master
   module: phone
-  title_field: number
+  title_field: line_number
   description: "A number of the workspace's: who it rings for, who calls out from it, and what happens when nobody answers."
   agent: {money: false, decides: [members, record_calls, unanswered, enabled], sends: false}
   fields:
-    - {name: number, type: phone, required: true, unique: true, in_list: true, description: "In international form, +44…"}
+    - {name: line_number, type: phone, label: Number, required: true, unique: true, in_list: true, description: "In international form, +44…"}
     - {name: label, type: data, in_list: true}
     - {name: trunk, type: link, to: PhoneTrunk, required: true, in_filter: true}
     - {name: purpose, type: select, options: [Calls, Meetings], default: Calls, in_list: true, description: "Meetings: people dial in to meetings with a PIN"}
@@ -62,7 +62,7 @@
     - {name: dispatch_rule_id, type: data, read_only: true, no_copy: true, hidden: true}
   rules:
     - {name: every_call_has_notice, check: "doc.record_calls != 'Every Call' || doc.recording_notice != null", message: "Every Call needs a recording notice to play"}
-  list: {columns: [number, label, purpose, enabled], sort: number asc}
+  list: {columns: [line_number, label, purpose, enabled], sort: line_number asc}
   actions:
     - name: dial
       label: Call

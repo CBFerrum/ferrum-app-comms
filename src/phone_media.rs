@@ -691,7 +691,7 @@ pub(crate) async fn dial_in(k: &Kernel, tenant: Uuid, room: &str) -> Result<Valu
 /// The number and PIN of `room`, once its rule is at the phone server and while it lasts.
 pub(crate) async fn dial_in_tx(tx: &mut Tx, tenant: Uuid, room: &str) -> Result<Option<(String, String)>> {
     Ok(sqlx::query_as(
-        "select l.number, d.pin from comms_dialin d join e_phone_line l on l.tenant_id = d.tenant_id and l.id = d.line_id \
+        "select l.line_number, d.pin from comms_dialin d join e_phone_line l on l.tenant_id = d.tenant_id and l.id = d.line_id \
          where d.tenant_id = $1 and d.room = $2 and d.rule_id is not null and d.expires_at > now()",
     )
     .bind(tenant)
@@ -737,7 +737,7 @@ async fn dialin(k: &Kernel, tenant: Uuid) -> Result<usize> {
     let mut tx = k.db.tenant_tx(tenant).await?;
     let line: Option<(Uuid, Option<String>)> = sqlx::query_as(
         "select l.id, t.inbound_trunk_id from e_phone_line l join e_phone_trunk t on t.tenant_id = l.tenant_id and t.id = l.trunk \
-         where l.tenant_id = $1 and l.enabled and t.enabled and l.purpose = 'Meetings' order by l.number limit 1",
+         where l.tenant_id = $1 and l.enabled and t.enabled and l.purpose = 'Meetings' order by l.line_number limit 1",
     )
     .bind(tenant)
     .fetch_optional(&mut *tx)

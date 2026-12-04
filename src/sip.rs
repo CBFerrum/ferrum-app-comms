@@ -122,7 +122,7 @@ impl JobHandler for Sync {
         }
         let password = keys::field(k, &mut tx, tenant, "PhoneTrunk", trunk, "password").await?.map(|p| p.to_string()).unwrap_or_default();
         let lines: Vec<(Uuid, String, String, Option<String>)> = sqlx::query_as(
-            "select id, number, coalesce(purpose, 'Calls'), dispatch_rule_id from e_phone_line where tenant_id = $1 and trunk = $2 and enabled order by number",
+            "select id, line_number, coalesce(purpose, 'Calls'), dispatch_rule_id from e_phone_line where tenant_id = $1 and trunk = $2 and enabled order by line_number",
         )
         .bind(tenant)
         .bind(trunk)

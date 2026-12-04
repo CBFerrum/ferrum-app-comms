@@ -93,7 +93,7 @@ pub(crate) async fn finish(k: &Kernel, tx: &mut Tx, tenant: Uuid, call: Uuid, to
     ferrum_kernel::outbox::enqueue(tx, tenant, FINISHED, Some("PhoneCall"), Some(call), payload).await?;
     if state != "Failed" {
         let line_number: String =
-            sqlx::query_scalar("select number from e_phone_line where tenant_id = $1 and id = $2").bind(tenant).bind(line).fetch_one(&mut **tx).await?;
+            sqlx::query_scalar("select line_number from e_phone_line where tenant_id = $1 and id = $2").bind(tenant).bind(line).fetch_one(&mut **tx).await?;
         let other = number.unwrap_or_default();
         let inbound = direction == "Inbound";
         let subject = match (inbound, state.as_str()) {
@@ -546,11 +546,11 @@ async fn status(k: &Kernel, ctx: &Ctx) -> Result<Value> {
     let server = meet::server(k).await.is_ok();
     let mut tx = k.db.tenant_tx(ctx.tenant).await?;
     let lines: Vec<Value> = sqlx::query_scalar(
-        "select jsonb_build_object('id', l.id, 'number', l.number, 'label', l.label) from e_phone_line l \
+        "select jsonb_build_object('id', l.id, 'number', l.line_number, 'label', l.label) from e_phone_line l \
          join e_phone_trunk t on t.tenant_id = l.tenant_id and t.id = l.trunk \
          where l.tenant_id = $1 and l.enabled and t.enabled and t.outbound_trunk_id is not null and coalesce(l.purpose, 'Calls') = 'Calls' \
          and exists (select 1 from e_phone_line__members m where m.tenant_id = l.tenant_id and m.parent_id = l.id and lower(m.\"user\") = lower($2) and m.calls_out) \
-         order by l.number",
+         order by l.line_number",
     )
     .bind(ctx.tenant)
     .bind(&ctx.email)

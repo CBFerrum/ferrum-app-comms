@@ -167,9 +167,13 @@ async fn erasure_deletes_call_recordings(t: &T) {
 async fn dialin_line(t: &T) -> Uuid {
     let trunk: Uuid = t.scalar(t.acme, "select id from e_phone_trunk where tenant_id = $1").await;
     let line =
-        t.k.insert(&t.mgr, "PhoneLine", obj(json!({"number": "+44 20 7946 0001", "label": "Dial-in", "trunk": trunk, "purpose": "Meetings", "enabled": true})))
-            .await
-            .unwrap();
+        t.k.insert(
+            &t.mgr,
+            "PhoneLine",
+            obj(json!({"line_number": "+44 20 7946 0001", "label": "Dial-in", "trunk": trunk, "purpose": "Meetings", "enabled": true})),
+        )
+        .await
+        .unwrap();
     t.k.run_action(&t.mgr, "PhoneTrunk", trunk, "sync", json!({})).await.unwrap();
     t.jobs().await;
     uid(&Value::Object(line))
@@ -259,7 +263,7 @@ async fn invitation_carries_dial_in(t: &T) {
     t.jobs().await;
     let room = format!("{}-event-{}", t.acme.simple(), event.simple());
     let pin: String = t.scalar(t.acme, &format!("select pin from comms_dialin where tenant_id = $1 and room = '{room}' and rule_id is not null")).await;
-    let number: String = t.scalar(t.acme, "select number from e_phone_line where tenant_id = $1 and purpose = 'Meetings'").await;
+    let number: String = t.scalar(t.acme, "select line_number from e_phone_line where tenant_id = $1 and purpose = 'Meetings'").await;
     let again: String = t.scalar(t.acme, &mail(0)).await;
     assert!(again.contains(&format!("Dial in: {number} PIN {pin}#")), "{again}");
 }
